@@ -21,6 +21,6 @@ export default defineConfig({
   clean: true,
   splitting: true,
   banner: { js: '#!/usr/bin/env node' },
-  external: ['better-sqlite3', 'node:sqlite'],
+  external: ['better-sqlite3', 'node:sqlite', 'playwright-core'],
   esbuildPlugins: [preserveNodeBuiltins],
 });

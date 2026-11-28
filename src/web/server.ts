@@ -8,6 +8,7 @@ import { confirmRun } from '../core/confirm.js';
 import { getRun, getTasks } from '../store/db.js';
 import { getAdapter, implementedPlatforms } from '../adapters/index.js';
 import { setCredential, getCredential } from '../auth/credentials.js';
+import { guideLogin, getLoginHint, type LoginStatus } from '../auth/browser-login.js';
 import { ALL_PLATFORMS, type PlatformId } from '../core/types.js';
 import { renderPage } from './page.js';
 
@@ -31,6 +32,7 @@ export class WebServer {
   private server: http.Server | null = null;
   private idleTimer: NodeJS.Timeout | null = null;
   private activeTasks = 0;
+  private loginJobs = new Map<string, LoginStatus | { platform: PlatformId; state: 'idle'; message: string }>();
 
   constructor(private options: WebServerOptions) {}
 
@@ -256,11 +258,52 @@ export class WebServer {
       return { ok: true, data: platforms };
     }
 
-    // 设置凭据
+    // 设置凭据（手动兜底）
     if (pathname === '/api/credential' && req.method === 'POST') {
       const body = await readJson<{ platform: PlatformId; values: Record<string, string> }>(req);
-      setCredential(body.platform, body.values);
+      if (!body.platform || !ALL_PLATFORMS.includes(body.platform)) return { ok: false, error: '未知平台' };
+      setCredential(body.platform, body.values ?? {});
       return { ok: true, data: { platform: body.platform } };
+    }
+
+    // 清除凭据
+    if (pathname === '/api/credential' && req.method === 'DELETE') {
+      const body = await readJson<{ platform: PlatformId }>(req);
+      if (!body.platform || !ALL_PLATFORMS.includes(body.platform)) return { ok: false, error: '未知平台' };
+      setCredential(body.platform, {});
+      return { ok: true, data: { platform: body.platform } };
+    }
+
+    // 平台登录引导提示
+    if (pathname === '/api/login/hint' && req.method === 'GET') {
+      const platform = url.searchParams.get('platform') as PlatformId;
+      if (!ALL_PLATFORMS.includes(platform)) return { ok: false, error: '未知平台' };
+      return { ok: true, data: { hint: getLoginHint(platform) } };
+    }
+
+    // 启动浏览器引导登录（有头浏览器在本机弹出，用户手动登录）
+    if (pathname === '/api/login/start' && req.method === 'POST') {
+      const body = await readJson<{ platform: PlatformId }>(req);
+      if (!body.platform || !ALL_PLATFORMS.includes(body.platform)) return { ok: false, error: '未知平台' };
+      const platform = body.platform;
+      if (this.loginJobs.get(platform)?.state === 'waiting' || this.loginJobs.get(platform)?.state === 'starting') {
+        return { ok: false, error: `${platform} 的登录引导正在进行中` };
+      }
+      this.loginJobs.set(platform, { platform, state: 'starting', message: '正在准备…' });
+      this.activeTasks++;
+      // 后台执行，不阻塞请求；状态写入 loginJobs 供前端轮询
+      void guideLogin(platform, (s) => this.loginJobs.set(platform, s)).finally(() => {
+        this.activeTasks--;
+      });
+      return { ok: true, data: { platform } };
+    }
+
+    // 轮询登录状态
+    if (pathname === '/api/login/status' && req.method === 'GET') {
+      const platform = url.searchParams.get('platform') as PlatformId;
+      if (!ALL_PLATFORMS.includes(platform)) return { ok: false, error: '未知平台' };
+      const job = this.loginJobs.get(platform) ?? { platform, state: 'idle' as const, message: '' };
+      return { ok: true, data: job };
     }
 
     return { ok: false, error: `未知接口：${pathname}` };

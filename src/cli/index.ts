@@ -100,9 +100,10 @@ program
 /** 登录配置 */
 program
   .command('login <platform>')
-  .description('查看或配置某平台的本地加密凭据')
+  .description('查看或配置某平台的本地加密凭据（推荐 --browser 引导登录）')
   .option('--set <kv>', '设置字段 key=value，可重复', collectSet, [])
-  .action(safe((platform: string, opts: { set: string[] }) => {
+  .option('--browser', '打开本机浏览器引导登录，自动抓取凭据（免手填）')
+  .action(safe(async (platform: string, opts: { set: string[]; browser?: boolean }) => {
     if (!ALL_PLATFORMS.includes(platform as PlatformId)) {
       throw new Error(`未知平台：${platform}`);
     }
@@ -114,14 +115,33 @@ program
       wechat: ['appId', 'appSecret'],
     };
     const id = platform as PlatformId;
+
+    if (opts.browser) {
+      const { guideLogin, getLoginHint } = await import('../auth/browser-login.js');
+      console.log(chalk.bold(`\n浏览器引导登录：${platform}\n`));
+      console.log(chalk.gray(getLoginHint(id)));
+      console.log(chalk.yellow('• 请在弹出的浏览器窗口中完成登录；脚本不会替你输入验证码或过风控。\n'));
+      const result = await guideLogin(id, (s) => {
+        if (s.state === 'waiting') console.log(chalk.cyan(`  … ${s.message}`));
+      });
+      if (result.state === 'success') console.log(chalk.green(`\n✓ ${result.message}`));
+      else {
+        console.log(chalk.red(`\n✗ ${result.message}`));
+        if (result.detail) console.log(chalk.yellow(`  ${result.detail}`));
+        process.exitCode = 1;
+      }
+      return;
+    }
+
     if (opts.set.length === 0) {
       const cred = getCredential(id);
       console.log(chalk.bold(`\n配置 ${platform} 凭据\n`));
-      console.log('需要以下字段：');
+      console.log(chalk.cyan(`推荐：mdpub login ${platform} --browser （弹浏览器登录，自动抓取，免手填）\n`));
+      console.log('手动字段（兜底）：');
       for (const h of hints[id]) console.log(`  - ${h}`);
       console.log(`当前：${cred ? chalk.green(`已配置 ${Object.keys(cred).join(', ')}`) : chalk.yellow('尚未配置')}`);
       console.log(chalk.gray('\n凭据经 AES-256-GCM 加密后仅存本机 ~/.mdpub/credentials.enc.json'));
-      console.log(chalk.cyan('\n用法：mdpub login <platform> --set key=value [--set key2=value2]'));
+      console.log(chalk.cyan('\n用法：mdpub login <platform> --browser  或  --set key=value [--set key2=value2]'));
       return;
     }
     const values: Record<string, string> = {};

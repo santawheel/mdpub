@@ -38,7 +38,12 @@ node dist/cli/index.js confirm <runId>                 # 演练确认
 node dist/cli/index.js status <runId>
 node dist/cli/index.js doctor
 
-# 首次配置凭据（可重复 --set）
+# 首次登录（推荐）：弹浏览器引导登录，自动抓取凭据，免手填
+node dist/cli/index.js login cnblogs --browser
+node dist/cli/index.js login juejin --browser
+# Web 用户：侧栏「平台登录 → 连接」，同样弹浏览器引导登录
+
+# 手动填凭据（兜底，可重复 --set）
 node dist/cli/index.js login cnblogs --set blogName=我的博客 --set username=xxx --set token=xxx
 
 # 真正发布：显式 --live（需已配置有效凭据）
@@ -48,6 +53,15 @@ node dist/cli/index.js confirm <runId> --live
 
 Web 发布台默认全程演练；勾选工具栏「真实模式」后，生成草稿与确认发布才会调用平台接口，且确认前仍有 `window.confirm` 二次拦截。
 
+### 平台登录（浏览器引导）
+
+凭据配置不用手抄 token/Cookie：点「连接」后会弹出本机浏览器窗口，你亲自扫码或账密登录，工具检测到登录成功后自动抓取会话加密保存到本机。
+
+- 掘金 / CSDN / 知乎 / 公众号：登录后导出 `storageState`（Cookie + localStorage）。公众号仅保存会话用于建草稿，**发表仍需人工**。
+- 博客园：登录后自动进入设置页，尝试勾选「允许 MetaWeblog 客户端访问」并从页面抠出访问令牌与博客名；若页面改版导致抓取失败，会保留浏览器窗口并提示手动兜底。
+- 工具**不会替你过验证码 / 风控**（那是确认操作者是人，脚本硬闯会害账号）。需要本机装有 Chrome / Chromium；依赖 `playwright-core`，不下载浏览器内核。
+- 若引导失败，可用 `login <platform> --set` 手动填字段兜底；Web 侧栏底部也有「手动填凭据」入口。
+
 > 依赖已随工程提供 `node_modules`。本环境一次性安装全部包会触发 I/O 限制，如需重装请分批 `pnpm add`。数据库使用 Node 内置的 `node:sqlite`，需 Node 22.5+ 或 24+，**无原生模块、不受 Node 版本切换影响**（早期版本的 `better-sqlite3` 曾因 ABI 不匹配在换 Node 后崩溃，已移除）。v22 运行时会打印一条 `ExperimentalWarning`，可忽略。
 
 ## 命令面
@@ -56,7 +70,8 @@ Web 发布台默认全程演练；勾选工具栏「真实模式」后，生成�
 | --- | --- |
 | `validate <file> -p all` | 校验 frontmatter 与各平台字段约束 |
 | `doctor` | 检查适配器版本与登录态 |
-| `login <platform> --set k=v` | 查看 / 写入本地加密凭据 |
+| `login <platform> --browser` | 弹浏览器引导登录，自动抓取凭据（推荐） |
+| `login <platform> --set k=v` | 查看 / 手动写入本地加密凭据（兜底） |
 | `run <file> [-p ...] [--live]` | 解析 → 渲染 → 素材 → 建草稿（默认演练） |
 | `confirm <runId> [--live]` | 第二阶段发表（默认演练，公众号跳过） |
 | `status <runId>` | 查看各平台状态、草稿 ID、URL、错误 |

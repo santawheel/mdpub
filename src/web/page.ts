@@ -76,7 +76,7 @@ textarea{width:100%;min-height:340px;border:1px solid var(--border);border-radiu
     <h3 style="margin-top:20px">平台</h3>
     <div id="platforms"></div>
     <div class="cred-box">
-      <h3>凭据配置</h3>
+      <h3>平台登录</h3>
       <div id="cred-list"></div>
       <div class="cred-form" id="cred-form"></div>
     </div>
@@ -114,7 +114,7 @@ textarea{width:100%;min-height:340px;border:1px solid var(--border);border-radiu
 <script>
 (function(){
   var $=function(s){return document.querySelector(s)};
-  var state={articles:[],current:null,platforms:[],runId:null,results:{},selected:[]};
+  var state={articles:[],current:null,platforms:[],runId:null,results:{},selected:[],loginJobs:{}};
   var ALL=['cnblogs','juejin','csdn','zhihu','wechat'];
   var NAMES={cnblogs:'博客园',juejin:'稀土掘金',csdn:'CSDN',zhihu:'知乎',wechat:'公众号'};
 
@@ -153,9 +153,37 @@ textarea{width:100%;min-height:340px;border:1px solid var(--border);border-radiu
 
   function renderCredList(){var impl=state.platforms.filter(function(p){return p.implemented});
     $('#cred-list').innerHTML=impl.map(function(p){
-      return '<div class="cred-row"><span>'+NAMES[p.id]+(p.hasCredential?' <span style="color:var(--success)">● 已配置</span>':' <span style="color:var(--text-3)">○ 未配置</span>')+'</span><a data-plat="'+p.id+'">配置 ›</a></div>'
+      var st=state.loginJobs[p.id];var busy=st&&(st.state==='starting'||st.state==='waiting');
+      var tag=p.hasCredential?'<span style="color:var(--success)">● 已连接</span>':'<span style="color:var(--text-3)">○ 未连接</span>';
+      if(busy)tag='<span style="color:var(--brand)">◌ 登录中…</span>';
+      var link=busy?'<span style="color:var(--text-3);font-size:11px">处理中</span>':'<a data-plat="'+p.id+'">'+(p.hasCredential?'重新连接':'连接 ›')+'</a>';
+      return '<div class="cred-row"><span>'+NAMES[p.id]+' '+tag+'</span>'+link+'</div>'
     }).join('')||'<div style="color:var(--text-3);font-size:12px">暂无已实现平台</div>';
-    document.querySelectorAll('#cred-list a[data-plat]').forEach(function(a){a.onclick=function(){openCredForm(a.dataset.plat)};});}
+    document.querySelectorAll('#cred-list a[data-plat]').forEach(function(a){a.onclick=function(){startLogin(a.dataset.plat)};});
+    // 手动填写兜底入口
+    var manual=document.createElement('div');manual.style.cssText='margin-top:8px;font-size:10.5px;color:var(--text-3)';
+    manual.innerHTML='连接失败？<a id="manual-link" style="color:var(--brand);cursor:pointer">手动填凭据 ›</a>';
+    $('#cred-list').appendChild(manual);
+    $('#manual-link').onclick=function(){openCredForm(impl.length?impl[0].id:'cnblogs')};}
+
+  function startLogin(platform){var form=$('#cred-form');form.classList.remove('open');
+    toast('正在打开浏览器，请在弹出窗口中登录');
+    log('启动 '+NAMES[platform]+' 浏览器登录引导');
+    api('/api/login/start',{method:'POST',body:{platform:platform}}).then(function(r){
+      if(!r.ok){toast(r.error);log('启动失败：'+r.error);return;}
+      pollLogin(platform);
+    });}
+
+  function pollLogin(platform){var timer=setInterval(async function(){
+    var r=await api('/api/login/status?platform='+encodeURIComponent(platform));
+    if(!r.ok){clearInterval(timer);return;}
+    var s=r.data;state.loginJobs[platform]=s;renderCredList();
+    if(s.state==='starting'||s.state==='waiting')return;
+    clearInterval(timer);
+    if(s.state==='success'){toast(NAMES[platform]+' 已连接');log(NAMES[platform]+' 凭据已保存');}
+    else{toast('登录未完成：'+s.message);log('登录失败：'+s.message);if(s.detail)log(s.detail);}
+    loadPlatforms();
+  },2000);}
 
   function openCredForm(platform){var fields=CRED_FIELDS[platform]||[];var form=$('#cred-form');
     var hint=CRED_HINTS[platform]||'凭据经加密后仅保存在本机，不会上传。';
