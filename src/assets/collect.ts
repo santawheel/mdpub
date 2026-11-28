@@ -8,7 +8,7 @@ import { visit } from 'unist-util-visit';
 import type { Root, Image, Code } from 'mdast';
 import type { Article, Asset, AssetManifest, AssetKind } from '../core/types.js';
 import { sha256 } from '../core/hash.js';
-import { semanticHash, assetRef, normalizeSource, PLACEHOLDER_PNG } from './keys.js';
+import { semanticHash, assetRef, normalizeSource } from './keys.js';
 
 /**
  * 从 Markdown AST 提取素材清单：
@@ -20,9 +20,17 @@ export function collectAssets(article: Article): AssetManifest {
   const assets: Asset[] = [];
   const seen = new Set<string>();
 
-  const push = (kind: AssetKind, localPath: string, originalRef: string, hashOverride?: string) => {
-    if (!fs.existsSync(localPath)) return;
-    const buf = fs.readFileSync(localPath);
+  const push = (
+    kind: AssetKind,
+    localPath: string,
+    originalRef: string,
+    hashOverride?: string,
+    source?: string,
+    virtual = false,
+  ) => {
+    // math/mermaid 的 PNG 由真实渲染阶段生成，收集时文件尚不存在，不能因此丢弃
+    if (!virtual && !fs.existsSync(localPath)) return;
+    const buf = virtual ? Buffer.alloc(0) : fs.readFileSync(localPath);
     const hash = hashOverride ?? sha256(buf);
     if (seen.has(hash)) return;
     seen.add(hash);
@@ -33,14 +41,11 @@ export function collectAssets(article: Article): AssetManifest {
       originalRef,
       mimeType: mime.lookup(localPath) || 'application/octet-stream',
       size: buf.length,
+      ...(source !== undefined ? { source } : {}),
     });
   };
 
   const renderedDir = path.join(path.dirname(article.sourcePath), '.rendered');
-  const ensurePlaceholder = (out: string) => {
-    fs.mkdirSync(renderedDir, { recursive: true });
-    if (!fs.existsSync(out)) fs.writeFileSync(out, PLACEHOLDER_PNG);
-  };
 
   // 1. 图片节点
   visit(tree, 'image', (node: Image) => {
@@ -55,8 +60,7 @@ export function collectAssets(article: Article): AssetManifest {
     const source = normalizeSource(node.value);
     const hash = semanticHash('mermaid', source);
     const out = path.join(renderedDir, `mermaid-${hash.slice(0, 12)}.png`);
-    ensurePlaceholder(out);
-    push('mermaid', out, assetRef('mermaid', source), hash);
+    push('mermaid', out, assetRef('mermaid', source), hash, source, true);
   });
 
   // 3. LaTeX 公式（块级 $$ 与行内 $）
@@ -66,8 +70,7 @@ export function collectAssets(article: Article): AssetManifest {
     const latex = normalizeSource(m[1] ?? m[2] ?? '');
     const hash = semanticHash('math', latex);
     const out = path.join(renderedDir, `math-${hash.slice(0, 12)}.png`);
-    ensurePlaceholder(out);
-    push('math', out, assetRef('math', latex), hash);
+    push('math', out, assetRef('math', latex), hash, latex, true);
   }
 
   return { assets };

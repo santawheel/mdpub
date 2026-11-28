@@ -91,6 +91,8 @@ export interface Asset {
   mimeType: string;
   /** 文件字节数 */
   size: number;
+  /** 原始源码（math/mermaid），用于真实渲染；普通图片无此字段 */
+  source?: string;
 }
 
 /** 素材清单 */

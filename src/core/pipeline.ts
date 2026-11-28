@@ -5,7 +5,9 @@ import type {
 import { articleHash } from './frontmatter.js';
 import { buildPayload } from './render.js';
 import { collectAssets } from '../assets/collect.js';
-import { resolveAssetUrls, needsPrerender, prerenderMath, prerenderMermaid } from '../assets/prerender.js';
+import {
+  resolveAssetUrls, needsPrerender, prerenderMath, prerenderMermaid, localAssetUrls,
+} from '../assets/prerender.js';
 import { getAdapter } from '../adapters/index.js';
 import {
   createRun, updateRunStatus, updateTask, getTask, putAsset, log,
@@ -53,15 +55,22 @@ export async function runPipeline(article: Article, options: RunOptions): Promis
   }
   log(runId, null, 'info', `收集素材 ${manifest.assets.length} 项`);
 
-  // 2. 预渲染（公式/Mermaid → PNG 占位或真实图）
+  // 2. 真实预渲染（公式/Mermaid → PNG）。失败时真实模式直接拒绝，dry-run 仅警告
+  const renderFailures: string[] = [];
   for (const asset of manifest.assets) {
     if (asset.kind === 'math') {
       const r = await prerenderMath(asset);
-      log(runId, null, 'info', r.message);
+      log(runId, null, r.ok ? 'info' : 'error', r.message);
+      if (!r.ok) renderFailures.push(r.message);
     } else if (asset.kind === 'mermaid') {
       const r = await prerenderMermaid(asset);
-      log(runId, null, 'info', r.message);
+      log(runId, null, r.ok ? 'info' : 'error', r.message);
+      if (!r.ok) renderFailures.push(r.message);
     }
+  }
+  if (renderFailures.length > 0 && !options.dryRun) {
+    updateRunStatus(runId, 'failed', '素材真实渲染失败');
+    throw new Error(`素材真实渲染失败，已拒绝发布（不使用占位图）：${renderFailures.join('；')}`);
   }
 
   // 构建 originalRef → hash 映射，供 renderer 替换
@@ -109,8 +118,8 @@ export async function runPipeline(article: Article, options: RunOptions): Promis
       }
       for (const w of validation.warnings) log(runId, platform, 'warn', w);
 
-      // 平台侧查重（dry-run 也做，但失败不影响）
-      const existing = await adapter.findExisting(article);
+      // 平台侧查重：dry-run 绝不能发真实网络请求（"演练无副作用"的承诺）
+      const existing = options.dryRun ? null : await adapter.findExisting(article);
       if (existing && !options.force) {
         updateTask(runId, platform, {
           status: 'skipped',
@@ -126,10 +135,12 @@ export async function runPipeline(article: Article, options: RunOptions): Promis
         a.kind === 'image' || needsPrerender(a, adapter.capabilities),
       );
 
-      // 素材上传（带跨 run URL 缓存）
-      const assetUrls = await resolveAssetUrls(platform, platformAssets, (assets) =>
-        adapter.uploadAssets(assets, article),
-      );
+      // 素材：dry-run 用本地 data URI 内联（不发网络）；真实模式才上传并走跨 run 缓存
+      const assetUrls = options.dryRun
+        ? localAssetUrls(platformAssets)
+        : await resolveAssetUrls(platform, platformAssets, (assets) =>
+          adapter.uploadAssets(assets, article),
+        );
       publishManifest.assetUrls[platform] = assetUrls;
 
       // 渲染载荷

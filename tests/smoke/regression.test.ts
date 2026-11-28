@@ -59,15 +59,15 @@ describe('三轮功能测试回归', () => {
     expect(new Set(manifest.assets.map((a) => a.hash)).size).toBe(manifest.assets.length);
   });
 
-  it('R2 占位图是真实 PNG 字节，不是 .png 名 + SVG 文本', () => {
+  it('R2 收集阶段不再写入 1×1 占位图，素材保留原始源码供真实渲染', () => {
     const { article } = parseArticle(richPath);
-    collectAssets(article);
+    const manifest = collectAssets(article);
     const rendered = path.join(tmp, '.rendered');
-    const files = fs.readdirSync(rendered).filter((f) => f.endsWith('.png'));
-    expect(files.length).toBeGreaterThan(0);
-    for (const f of files) {
-      const buf = fs.readFileSync(path.join(rendered, f));
-      expect(buf.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]))).toBe(true);
+    // 收集阶段不产生占位文件：真实 PNG 只在 prerender 成功时写入
+    expect(fs.existsSync(rendered) ? fs.readdirSync(rendered).filter((f) => f.endsWith('.png')) : []).toHaveLength(0);
+    for (const a of manifest.assets.filter((x) => x.kind === 'math' || x.kind === 'mermaid')) {
+      expect(a.source && a.source.length > 0).toBe(true);
+      expect(fs.existsSync(a.localPath)).toBe(false);
     }
   });
 

@@ -15,17 +15,39 @@ class MetaWeblogClient {
 
   async call<T>(method: string, params: unknown[]): Promise<T> {
     const body = this.buildXml(method, params);
-    const res = await fetch(this.endpoint, {
-      method: 'POST',
-      headers: { 'Content-Type': 'text/xml' },
-      body,
-    });
-    const xml = await res.text();
-    if (xml.includes('<fault>')) {
-      const msg = xml.match(/<string>([\s\S]*?)<\/string>/)?.[1] ?? 'MetaWeblog 调用失败';
-      throw new Error(`${method}: ${msg}`);
+    // 只有幂等调用才重试；newPost/editPost 重试可能造成重复草稿
+    const idempotent = /^(blogger\.getUsersBlogs|metaWeblog\.get(Post|RecentPosts)|metaWeblog\.newMediaObject)$/.test(method);
+    const attempts = idempotent ? 3 : 1;
+    let lastErr: Error | undefined;
+    for (let attempt = 0; attempt < attempts; attempt++) {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 15000);
+      try {
+        const res = await fetch(this.endpoint, {
+          method: 'POST',
+          headers: { 'Content-Type': 'text/xml' },
+          body,
+          signal: controller.signal,
+        });
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const xml = await res.text();
+        if (xml.includes('<fault>')) {
+          const msg = xml.match(/<string>([\s\S]*?)<\/string>/)?.[1] ?? 'MetaWeblog 调用失败';
+          throw new Error(`${method}: ${msg}`);
+        }
+        return parseValue<T>(xml);
+      } catch (e) {
+        lastErr = e as Error;
+        // 业务 fault（鉴权/参数错误）重试无意义
+        if (lastErr.message.includes('MetaWeblog 调用失败')) break;
+        if (attempt < attempts - 1) {
+          await new Promise((r) => setTimeout(r, 500 * 2 ** attempt));
+        }
+      } finally {
+        clearTimeout(timer);
+      }
     }
-    return parseValue<T>(xml);
+    throw new Error(`${method} 调用失败（已重试 ${attempts} 次）：${lastErr?.message ?? '未知错误'}`);
   }
 }
 
@@ -131,11 +153,9 @@ export class CnblogsAdapter implements Adapter {
       const postsXml = await client.call<string>('metaWeblog.getRecentPosts', [
         cred.blogName, cred.username, cred.token, 20,
       ]);
-      // 简单标题匹配：从 XML 片段中提取 title
-      if (postsXml.includes(article.title)) {
-        return { id: 'matched', title: article.title, matchedBy: 'title' };
-      }
-      return null;
+      // 精确解析 XML 中的 title 成员，避免子串匹配误杀
+      const hit = extractTitles(postsXml).find((t) => t === article.title.trim());
+      return hit ? { id: 'matched', title: hit, matchedBy: 'title' } : null;
     } catch {
       return null; // 查重失败不阻塞发布
     }
@@ -222,6 +242,26 @@ export class CnblogsAdapter implements Adapter {
       return { ok: false, status: 'unknown', message: `回读失败：${(e as Error).message}` };
     }
   }
+}
+
+/** 从 getRecentPosts 的 XML 中精确提取所有 title（纯函数，便于测试） */
+export function extractTitles(postsXml: string): string[] {
+  const titles: string[] = [];
+  const re = /<member>\s*<name>title<\/name>\s*<value>([\s\S]*?)<\/value>\s*<\/member>/g;
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(postsXml)) !== null) {
+    const raw = m[1];
+    const text = raw.match(/<!\[CDATA\[([\s\S]*?)\]\]>/)?.[1]
+      ?? raw.match(/<string>([\s\S]*?)<\/string>/)?.[1]
+      ?? '';
+    const decoded = text
+      .replace(/&lt;/g, '<').replace(/&gt;/g, '>')
+      .replace(/&quot;/g, '"').replace(/&#39;/g, "'")
+      .replace(/&amp;/g, '&')
+      .trim();
+    if (decoded) titles.push(decoded);
+  }
+  return titles;
 }
 
 function extOf(mime: string): string {

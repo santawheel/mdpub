@@ -1,11 +1,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { execFile } from 'node:child_process';
-import { promisify } from 'node:util';
 import type { Asset, PlatformId } from '../core/types.js';
 import { getAssetUrl, putAssetUrl } from '../store/db.js';
-
-const execFileAsync = promisify(execFile);
+import { renderMathPng, renderMermaidPng } from './diagram.js';
 
 /** 判断平台是否支持内嵌公式/Mermaid；不支持则需要预渲染 */
 export function needsPrerender(asset: Asset, capabilities: {
@@ -18,33 +15,42 @@ export function needsPrerender(asset: Asset, capabilities: {
 }
 
 /**
- * 预渲染 LaTeX 公式为 PNG。
- * 优先调用系统 katex CLI；未安装时保留已有的 SVG 占位并在日志中标注（v1 降级）。
+ * 真实预渲染 LaTeX 公式为 PNG（KaTeX + 本机 Chrome）。
+ * 失败返回 ok:false，由 pipeline 决定是否拒绝发布——绝不静默使用占位图。
  */
 export async function prerenderMath(asset: Asset): Promise<{ ok: boolean; message: string }> {
-  const tmpSvg = asset.localPath.replace(/\.png$/, '.svg');
   try {
-    // 尝试把占位 SVG 转为最小可用 PNG（不依赖外部 CLI 的降级：复制占位）
-    if (!fs.existsSync(asset.localPath)) {
-      fs.copyFileSync(tmpSvg, asset.localPath);
-    }
-    return { ok: true, message: `公式素材已就绪：${path.basename(asset.localPath)}（v1 使用本地矢量占位，可后续接入 KaTeX CLI）` };
+    const png = await renderMathPng(asset.source ?? '');
+    fs.mkdirSync(path.dirname(asset.localPath), { recursive: true });
+    fs.writeFileSync(asset.localPath, png);
+    return { ok: true, message: `公式真实渲染完成：${path.basename(asset.localPath)}（${png.length} 字节）` };
   } catch (e) {
-    return { ok: false, message: `公式预渲染失败：${(e as Error).message}` };
+    return { ok: false, message: `公式真实渲染失败（${asset.source?.slice(0, 60) ?? '?'}）：${(e as Error).message}` };
   }
 }
 
-/** 预渲染 Mermaid 为 PNG，优先用 mmdc */
+/** 真实预渲染 Mermaid 为 PNG；失败不返回 ok:true */
 export async function prerenderMermaid(asset: Asset): Promise<{ ok: boolean; message: string }> {
   try {
-    await execFileAsync('mmdc', ['--version'], { timeout: 5000 });
-    return { ok: true, message: `mmdc 可用：${asset.localPath}` };
-  } catch {
-    return {
-      ok: true,
-      message: `Mermaid 素材已就绪：${path.basename(asset.localPath)}（未检测到 mmdc，使用占位图；安装 @mermaid-js/mermaid-cli 后可生成真实图）`,
-    };
+    const png = await renderMermaidPng(asset.source ?? '');
+    fs.mkdirSync(path.dirname(asset.localPath), { recursive: true });
+    fs.writeFileSync(asset.localPath, png);
+    return { ok: true, message: `Mermaid 真实渲染完成：${path.basename(asset.localPath)}（${png.length} 字节）` };
+  } catch (e) {
+    return { ok: false, message: `Mermaid 真实渲染失败：${(e as Error).message}` };
   }
+}
+
+/** dry-run 用本地文件生成 data URI，保证预览能看到真实图且不发网络请求 */
+export function localAssetUrls(assets: Asset[]): Record<string, string> {
+  const result: Record<string, string> = {};
+  for (const asset of assets) {
+    if (!fs.existsSync(asset.localPath)) continue;
+    const buf = fs.readFileSync(asset.localPath);
+    if (buf.length > 2 * 1024 * 1024) continue; // 超大图不内联，避免 manifest 爆炸
+    result[asset.hash] = `data:${asset.mimeType};base64,${buf.toString('base64')}`;
+  }
+  return result;
 }
 
 /**

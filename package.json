@@ -20,6 +20,8 @@
     "gray-matter": "^4.0.3",
     "hast-util-to-html": "^9.0.5",
     "js-yaml": "^4.1.0",
+    "katex": "^0.19.1",
+    "mermaid": "^12.4.0",
     "mime-types": "^2.1.35",
     "playwright-core": "^1.65.1",
     "rehype-raw": "^7.0.0",
