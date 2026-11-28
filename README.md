@@ -115,6 +115,18 @@ pnpm build           # tsup 打包
 
 三轮功能测试覆盖：CLI 命令面与校验边界、dry-run 主干与 manifest、Web 全部 API 与异常入参、MCP 协议、三入口一致性、渲染层素材替换、凭据加密往返。修复项已固化为 `tests/smoke/regression.test.ts`。
 
+## 推送到 GitHub
+
+远端：`https://github.com/santawheel/mdpub.git`（main 分支）。
+
+本机 keychain 缓存的是另一个 GitHub 账号，直接 `git push` 会 403。用仓库自带脚本推送（token 临时从 gh 读取，不落盘、不回显）：
+
+```bash
+./scripts/push.sh
+```
+
+前提：已安装 GitHub CLI 且 `santawheel` 账号已登录（`gh auth login`）。可用 `GH_ACCOUNT` 环境变量覆盖账号。
+
 ## 已知限制
 
 - 只有博客园是真适配器；掘金 / CSDN / 知乎 / 公众号会被 pipeline 标为「未实现」跳过。
