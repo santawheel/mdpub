@@ -1,9 +1,9 @@
 import fs from 'node:fs';
 import crypto from 'node:crypto';
-import os from 'node:os';
 import path from 'node:path';
 import type { PlatformId } from '../core/types.js';
 import { CREDENTIALS_PATH } from '../core/paths.js';
+import { getMasterKey, legacySecret } from './master-key.js';
 
 /** 凭据存储格式：使用机器绑定的 AES-256-GCM 加密，密钥由机器标识派生 */
 interface EncryptedStore {
@@ -16,12 +16,6 @@ interface EncryptedStore {
 
 export type CredentialMap = Partial<Record<PlatformId, Record<string, string>>>;
 
-function machineSecret(salt: Buffer): Buffer {
-  // 用 hostname + 固定应用盐派生；不追求对抗攻击者，只防明文泄露进 git/备份
-  const host = os.hostname();
-  return crypto.scryptSync(`mdpub:${host}`, salt, 32);
-}
-
 function readStore(): EncryptedStore | null {
   if (!fs.existsSync(CREDENTIALS_PATH)) return null;
   try {
@@ -31,19 +25,34 @@ function readStore(): EncryptedStore | null {
   }
 }
 
+function decryptWith(store: EncryptedStore, key: Buffer): string | null {
+  try {
+    const decipher = crypto.createDecipheriv('aes-256-gcm', key, Buffer.from(store.iv, 'hex'));
+    decipher.setAuthTag(Buffer.from(store.tag, 'hex'));
+    return Buffer.concat([
+      decipher.update(Buffer.from(store.ciphertext, 'hex')),
+      decipher.final(),
+    ]).toString('utf8');
+  } catch {
+    return null;
+  }
+}
+
 export function loadCredentials(): CredentialMap {
   const store = readStore();
   if (!store) return {};
+  const salt = Buffer.from(store.salt, 'hex');
+  // 优先用系统钥匙串里的主密钥；失败则尝试旧版机器派生密钥并自动迁移
+  const plain = decryptWith(store, getMasterKey(salt));
+  if (plain !== null) {
+    try { return JSON.parse(plain) as CredentialMap; } catch { return {}; }
+  }
+  const legacy = decryptWith(store, legacySecret(salt));
+  if (legacy === null) return {};
   try {
-    const salt = Buffer.from(store.salt, 'hex');
-    const key = machineSecret(salt);
-    const decipher = crypto.createDecipheriv('aes-256-gcm', key, Buffer.from(store.iv, 'hex'));
-    decipher.setAuthTag(Buffer.from(store.tag, 'hex'));
-    const decrypted = Buffer.concat([
-      decipher.update(Buffer.from(store.ciphertext, 'hex')),
-      decipher.final(),
-    ]);
-    return JSON.parse(decrypted.toString('utf8')) as CredentialMap;
+    const creds = JSON.parse(legacy) as CredentialMap;
+    saveCredentials(creds); // 用新主密钥重写，完成无感迁移
+    return creds;
   } catch {
     return {};
   }
@@ -51,7 +60,7 @@ export function loadCredentials(): CredentialMap {
 
 export function saveCredentials(creds: CredentialMap): void {
   const salt = crypto.randomBytes(16);
-  const key = machineSecret(salt);
+  const key = getMasterKey(salt);
   const iv = crypto.randomBytes(12);
   const cipher = crypto.createCipheriv('aes-256-gcm', key, iv);
   const encrypted = Buffer.concat([

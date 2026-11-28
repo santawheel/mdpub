@@ -74,6 +74,7 @@ export async function confirmRun(
         continue;
       }
 
+      updateTask(runId, platform, { status: 'verifying' });
       const verify = await adapter.verify(publishResult);
       // 只有适配器明确返回 published 且回读成功，才算真正发表
       const reallyPublished = publishResult.status === 'published' && verify.ok;

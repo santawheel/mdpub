@@ -14,6 +14,7 @@ import {
 } from '../store/db.js';
 import { saveManifest } from './manifest.js';
 import { shortHash } from './hash.js';
+import { withArticleLock } from './lock.js';
 
 export interface RunOptions {
   dryRun: boolean;
@@ -36,8 +37,12 @@ function makeRunId(hash: string): string {
   return `run_${stamp}_${shortHash(hash, 4)}${random}`;
 }
 
-/** 主干：解析 → 素材 → 渲染 → 建草稿 → 落库 → manifest */
-export async function runPipeline(article: Article, options: RunOptions): Promise<RunResult> {
+/** 主干：文章级互斥 → 解析 → 素材 → 渲染 → 建草稿 → 落库 → manifest */
+export function runPipeline(article: Article, options: RunOptions): Promise<RunResult> {
+  return withArticleLock(article.sourcePath, () => runPipelineInner(article, options));
+}
+
+async function runPipelineInner(article: Article, options: RunOptions): Promise<RunResult> {
   if (options.platforms.length === 0) {
     throw new Error('未指定平台：至少选择一个平台');
   }
@@ -106,6 +111,10 @@ export async function runPipeline(article: Article, options: RunOptions): Promis
     }
 
     try {
+      // 失败/跳过后的重跑先回到 planned，满足状态机迁移约束
+      if (task && (task.status === 'failed' || task.status === 'skipped')) {
+        updateTask(runId, platform, { status: 'planned', error: undefined });
+      }
       updateTask(runId, platform, {
         status: 'rendering',
         adapterVersion: adapter.version,

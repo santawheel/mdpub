@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import { DB_PATH, DATA_DIR } from '../core/paths.js';
 import type { RunRecord, TaskRecord, TaskStatus, PlatformId } from '../core/types.js';
+import { assertTransition } from '../core/transitions.js';
 
 // 使用 Node 内置 sqlite（22.5+ / 24+ 均支持），不再依赖 better-sqlite3 原生模块。
 // 原生模块与 Node ABI 绑定，换 Node 版本即失效（v22 编的模块在 v24 上无法加载）。
@@ -181,6 +182,11 @@ export interface TaskUpdate {
 }
 
 export function updateTask(runId: string, platform: PlatformId, update: TaskUpdate): void {
+  if (update.status) {
+    const current = getTask(runId, platform)?.status ?? 'planned';
+    // 相同状态重复写入是幂等操作，不视为迁移
+    if (current !== update.status) assertTransition(current, update.status);
+  }
   const fields: string[] = [];
   const values: unknown[] = [];
   const map: Record<keyof TaskUpdate, string> = {
@@ -263,18 +269,30 @@ export function ensureAssetUrlsTable(): void {
   `);
 }
 
+/** 图床 URL 缓存有效期：过期后强制重新上传，避免永久使用失效链接（0 表示永不过期） */
+const ASSET_TTL_MS = (() => {
+  const raw = process.env.MDPUB_ASSET_TTL_MS;
+  if (raw === undefined) return 30 * 24 * 60 * 60 * 1000;
+  const n = Number(raw);
+  return Number.isFinite(n) && n >= 0 ? n : 30 * 24 * 60 * 60 * 1000;
+})();
+
 export function getAssetUrl(platform: PlatformId, hash: string): string | null {
   ensureAssetUrlsTable();
-  const row = getDb().prepare('SELECT url FROM asset_urls WHERE platform = ? AND hash = ?')
-    .get(platform, hash) as { url: string } | undefined;
-  return row?.url ?? null;
+  const row = getDb().prepare('SELECT url, created_at FROM asset_urls WHERE platform = ? AND hash = ?')
+    .get(platform, hash) as { url: string; created_at: string } | undefined;
+  if (!row) return null;
+  // 兼容历史行时间格式异常：解析失败视为过期，重新上传
+  const age = Date.now() - Date.parse(row.created_at);
+  if (ASSET_TTL_MS > 0 && (!Number.isFinite(age) || age > ASSET_TTL_MS)) return null;
+  return row.url;
 }
 
 export function putAssetUrl(platform: PlatformId, hash: string, url: string): void {
   ensureAssetUrlsTable();
   getDb().prepare(`
     INSERT INTO asset_urls (platform, hash, url, created_at) VALUES (?, ?, ?, ?)
-    ON CONFLICT(platform, hash) DO UPDATE SET url = excluded.url
+    ON CONFLICT(platform, hash) DO UPDATE SET url = excluded.url, created_at = excluded.created_at
   `).run(platform, hash, url, now());
 }
 

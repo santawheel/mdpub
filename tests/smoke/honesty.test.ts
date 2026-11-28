@@ -2,6 +2,9 @@ import { describe, it, expect, vi, beforeEach, afterAll } from 'vitest';
 import fs from 'node:fs';
 import { canTransition } from '../../src/core/state.js';
 
+// 凭据测试不触碰系统钥匙串，使用文件派生的兼容模式
+process.env.MDPUB_CREDENTIAL_STORE = 'file';
+
 const { credPath, mocks } = vi.hoisted(() => ({
   credPath: `/tmp/mdpub-honesty-creds-${process.pid}.json`,
   mocks: {
