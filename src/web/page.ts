@@ -181,6 +181,7 @@ textarea{width:100%;min-height:340px;border:1px solid var(--border);border-radiu
     if(s.state==='starting'||s.state==='waiting')return;
     clearInterval(timer);
     if(s.state==='success'){toast(NAMES[platform]+' 已连接');log(NAMES[platform]+' 凭据已保存');}
+    else if(s.state==='cancelled'){log(s.message);toast('已取消登录');}
     else{toast('登录未完成：'+s.message);log('登录失败：'+s.message);if(s.detail)log(s.detail);}
     loadPlatforms();
   },2000);}

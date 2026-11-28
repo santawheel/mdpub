@@ -13,7 +13,7 @@ import { setCredential } from './credentials.js';
 
 export interface LoginStatus {
   platform: PlatformId;
-  state: 'starting' | 'waiting' | 'success' | 'failed';
+  state: 'starting' | 'waiting' | 'success' | 'failed' | 'cancelled';
   message: string;
   detail?: string;
 }
@@ -128,6 +128,11 @@ export async function guideLogin(
 
   const context = await browser.newContext();
   const page = await context.newPage();
+  // 用户主动关闭窗口 / 断开连接时立即结束任务，不再傻等超时
+  let closedByUser = false;
+  const markClosed = () => { closedByUser = true; };
+  browser.on('disconnected', markClosed);
+  page.on('close', markClosed);
   // 允许通过环境变量覆盖超时（便于自动化测试；正常用户保持 5 分钟）
   const envTimeout = Number(process.env.MDPUB_LOGIN_TIMEOUT_MS);
   const timeoutMs = opts.timeoutMs ?? (Number.isFinite(envTimeout) && envTimeout > 0 ? envTimeout : 5 * 60 * 1000);
@@ -141,8 +146,10 @@ export async function guideLogin(
     // 轮询检测登录成功（不自动过验证码 / 风控）
     let loggedIn = false;
     while (Date.now() < deadline) {
+      // 窗口被用户关闭 → 立即取消
+      if (closedByUser || page.isClosed() || !browser.isConnected()) break;
       const url = page.url();
-      const cookies = await context.cookies();
+      const cookies = await context.cookies().catch(() => []);
       const names = new Set(cookies.map((c) => c.name));
       const hasCookie = (cfg.successCookies ?? []).some((n) => names.has(n));
       const urlHit = (cfg.successUrl ?? []).some((re) => re.test(url));
@@ -151,7 +158,14 @@ export async function guideLogin(
         loggedIn = true;
         break;
       }
-      await sleep(1500);
+      await sleep(1000);
+    }
+
+    // 窗口关闭优先于超时判定，返回明确的取消态
+    if (!loggedIn && (closedByUser || page.isClosed() || !browser.isConnected())) {
+      const msg = '登录窗口已关闭，已取消本次登录';
+      onStatus({ platform, state: 'cancelled', message: msg });
+      return { platform, state: 'cancelled', message: msg };
     }
 
     if (!loggedIn) {
@@ -164,6 +178,11 @@ export async function guideLogin(
 
     onStatus({ platform, state: 'waiting', message: '检测到登录成功，正在保存凭据…' });
     await sleep(800); // 等 cookie 稳定
+    if (closedByUser || page.isClosed() || !browser.isConnected()) {
+      const msg = '登录窗口已关闭，已取消本次登录';
+      onStatus({ platform, state: 'cancelled', message: msg });
+      return { platform, state: 'cancelled', message: msg };
+    }
 
     if (platform === 'cnblogs') {
       const result = await grabCnblogsCredentials(page, context);
@@ -181,7 +200,19 @@ export async function guideLogin(
     onStatus({ platform, state: 'success', message: msg });
     return { platform, state: 'success', message: msg };
   } catch (e) {
-    const msg = `引导登录出错：${(e as Error).message}`;
+    const raw = (e as Error).message ?? '';
+    // 关窗事件可能比异常晚到一瞬，给个极短窗口让 disconnected/close 事件落地
+    if (!closedByUser && !page.isClosed() && browser.isConnected()) await sleep(300);
+    // 窗口关闭导致的 Playwright 异常归为「用户取消」，而非真正的失败
+    if (
+      closedByUser || page.isClosed() || !browser.isConnected()
+      || /target closed|browser has been closed|page has been closed|session closed|ERR_ABORTED|navigation.*(abort|fail)/i.test(raw)
+    ) {
+      const msg = '登录窗口已关闭，已取消本次登录';
+      onStatus({ platform, state: 'cancelled', message: msg });
+      return { platform, state: 'cancelled', message: msg };
+    }
+    const msg = `引导登录出错：${raw}`;
     onStatus({ platform, state: 'failed', message: msg });
     return { platform, state: 'failed', message: msg };
   } finally {
