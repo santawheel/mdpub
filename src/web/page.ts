@@ -52,6 +52,15 @@ textarea{width:100%;min-height:340px;border:1px solid var(--border);border-radiu
 .status-tag.ok{background:var(--success-soft);color:var(--success)}.status-tag.warn{background:var(--warn-soft);color:var(--warn)}.status-tag.fail{background:var(--danger-soft);color:var(--danger)}
 .report{margin-top:16px}.report table{width:100%;border-collapse:collapse;font-size:12px}.report th,.report td{border:1px solid var(--border);padding:7px 10px;text-align:left}.report th{background:var(--surface-3);color:var(--text-2);font-weight:600}
 .toast{position:fixed;top:70px;left:50%;transform:translateX(-50%) translateY(-10px);background:#1b1f27;color:#fff;border-radius:8px;padding:9px 16px;font-size:12.5px;z-index:50;opacity:0;pointer-events:none;transition:all .2s}.toast.show{opacity:1;transform:translateX(-50%) translateY(0)}
+.cred-box{margin-top:18px;border-top:1px solid var(--border);padding-top:12px}
+.cred-row{display:flex;align-items:center;justify-content:space-between;font-size:12px;padding:4px 0}
+.cred-row a{color:var(--brand);cursor:pointer;font-size:11px;text-decoration:none}
+.cred-form{margin-top:8px;display:none;flex-direction:column;gap:7px}
+.cred-form.open{display:flex}
+.cred-form label{font-size:11px;color:var(--text-2);display:block;margin-bottom:2px}
+.cred-form input{width:100%;border:1px solid var(--border);border-radius:6px;padding:6px 8px;font:12px var(--mono);background:var(--surface-2);color:var(--text)}
+.cred-form .hint{font-size:10.5px;color:var(--text-3);line-height:1.5}
+.cred-form .actions{display:flex;gap:8px;margin-top:2px}
 @media(max-width:900px){.layout{grid-template-columns:1fr}.platform-grid{grid-template-columns:repeat(2,1fr)}}
 </style>
 </head>
@@ -66,6 +75,11 @@ textarea{width:100%;min-height:340px;border:1px solid var(--border);border-radiu
     <div id="articles">加载中…</div>
     <h3 style="margin-top:20px">平台</h3>
     <div id="platforms"></div>
+    <div class="cred-box">
+      <h3>凭据配置</h3>
+      <div id="cred-list"></div>
+      <div class="cred-form" id="cred-form"></div>
+    </div>
   </aside>
   <main class="card main">
     <div class="title-row">
@@ -117,11 +131,49 @@ textarea{width:100%;min-height:340px;border:1px solid var(--border);border-radiu
   async function loadPlatforms(){var r=await api('/api/platforms');state.platforms=r.data||[];
     $('#platforms').innerHTML=state.platforms.map(function(p){var icon=p.hasCredential?'●':'○';var color=p.hasCredential?'var(--success)':'var(--text-3)';
       return '<div style="font-size:12px;padding:4px 0;color:'+color+'">'+icon+' '+NAMES[p.id]+(p.implemented?'':' <span style="color:var(--text-3);font-size:10px">未实现</span>')+'</div>'}).join('');
-    renderPlatformGrid();}
+    renderPlatformGrid();renderCredList();}
 
   function renderPlatformGrid(){var implemented=state.platforms.filter(function(p){return p.implemented});
     $('#platform-grid').innerHTML=implemented.map(function(p){var st=state.results[p.id];var cls=!st?'off':(st.status==='failed'?'warn':'ok');var label=!st?'待处理':st.status;
-      return '<div class="pcard"><div class="name">'+NAMES[p.id]+'</div><span class="st '+cls+'"><span class="dot"></span>'+label+'</span><div class="cap">v'+(p.version||'?')+'</div></div>'}).join('');}
+      var cred=p.hasCredential?'':' <span style="color:var(--danger)">· 未配凭据</span>';
+      return '<div class="pcard"><div class="name">'+NAMES[p.id]+'</div><span class="st '+cls+'"><span class="dot"></span>'+label+'</span><div class="cap">v'+(p.version||'?')+cred+'</div></div>'}).join('');}
+
+  // 各平台所需凭据字段（与 CLI login 提示一致）
+  var CRED_FIELDS={
+    cnblogs:[['blogName','博客名'],['username','MetaWeblog 登录名'],['token','访问令牌']],
+    juejin:[['cookie','Cookie']],
+    csdn:[['cookie','Cookie']],
+    zhihu:[['storageStatePath','storageState 路径']],
+    wechat:[['appId','AppID'],['appSecret','AppSecret']]
+  };
+  var CRED_HINTS={
+    cnblogs:'在博客园后台「设置 → MetaWeblog 访问令牌」生成 token；登录名填博客园账号。三项必填。',
+    wechat:'公众号凭据仅用于本地草稿流程，发表仍需在本机手动确认。'
+  };
+
+  function renderCredList(){var impl=state.platforms.filter(function(p){return p.implemented});
+    $('#cred-list').innerHTML=impl.map(function(p){
+      return '<div class="cred-row"><span>'+NAMES[p.id]+(p.hasCredential?' <span style="color:var(--success)">● 已配置</span>':' <span style="color:var(--text-3)">○ 未配置</span>')+'</span><a data-plat="'+p.id+'">配置 ›</a></div>'
+    }).join('')||'<div style="color:var(--text-3);font-size:12px">暂无已实现平台</div>';
+    document.querySelectorAll('#cred-list a[data-plat]').forEach(function(a){a.onclick=function(){openCredForm(a.dataset.plat)};});}
+
+  function openCredForm(platform){var fields=CRED_FIELDS[platform]||[];var form=$('#cred-form');
+    var hint=CRED_HINTS[platform]||'凭据经加密后仅保存在本机，不会上传。';
+    var html='<div style="font-size:11.5px;font-weight:600;color:var(--text-2)">配置 '+NAMES[platform]+' 凭据</div>';
+    html+='<div class="hint">'+hint+'</div>';
+    for(var i=0;i<fields.length;i++){html+='<div><label>'+fields[i][1]+'</label><input data-key="'+fields[i][0]+'" type="'+(fields[i][0]==='token'||fields[i][0]==='appSecret'||fields[i][0]==='cookie'?'password':'text')+'" placeholder="'+fields[i][1]+'" autocomplete="off"></div>';}
+    html+='<div class="actions"><button class="primary" id="cred-save">保存</button><button id="cred-cancel">取消</button></div>';
+    form.innerHTML=html;form.classList.add('open');
+    $('#cred-save').onclick=function(){saveCred(platform)};
+    $('#cred-cancel').onclick=function(){form.classList.remove('open')};}
+
+  async function saveCred(platform){var form=$('#cred-form');var values={};var empty=false;
+    form.querySelectorAll('input[data-key]').forEach(function(inp){var v=inp.value.trim();if(!v)empty=true;values[inp.dataset.key]=v;});
+    if(empty){toast('请填全所有字段');return;}
+    var r=await api('/api/credential',{method:'POST',body:{platform:platform,values:values}});
+    if(!r.ok){toast('保存失败：'+r.error);return;}
+    toast(NAMES[platform]+' 凭据已加密保存');log(NAMES[platform]+' 凭据已更新');
+    form.classList.remove('open');await loadPlatforms();}
 
   async function selectArticle(name){var r=await api('/api/article?name='+encodeURIComponent(name));if(!r.ok){toast(r.error);return;}
     state.current=name;$('#editor').value=r.data.content;$('#doc-title').textContent=name;
