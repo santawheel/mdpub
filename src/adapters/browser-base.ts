@@ -8,7 +8,6 @@
  * - 页面操作封装为可单测的纯函数；失败信息明确，必要时保留窗口人工兜底。
  * - 不自动过验证码/风控。
  */
-import fs from 'node:fs';
 import type {
   Adapter, Article, Capabilities, ValidationResult, AuthResult,
   ExistingRef, Asset, DraftRef, PublishResult, VerifyResult, RenderedPayload, PlatformId,
@@ -18,7 +17,6 @@ import { findChromePath } from '../auth/browser-login.js';
 import { applyConfigOverrides } from './config-overrides.js';
 
 type Browser = import('playwright-core').Browser;
-type BrowserContext = import('playwright-core').BrowserContext;
 type Page = import('playwright-core').Page;
 
 /** 正文注入策略 */

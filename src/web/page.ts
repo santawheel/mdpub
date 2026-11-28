@@ -1,10 +1,11 @@
 /** 本机 Web 单页 HTML（内联 CSS/JS，无外部依赖） */
-export function renderPage(): string {
+export function renderPage(csrfToken = ''): string {
   return `<!DOCTYPE html>
 <html lang="zh-CN">
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="csrf-token" content="${csrfToken}">
 <title>mdpub · 本机发布台</title>
 <style>
 :root{
@@ -145,8 +146,10 @@ button:focus-visible,a:focus-visible,input:focus-visible,textarea:focus-visible{
   function showError(msg){var b=$('#err-box');b.textContent=msg;b.style.display='block';b.scrollIntoView({block:'nearest'});}
   function clearError(){$('#err-box').style.display='none';$('#err-box').textContent='';}
   function toast(msg){var t=$('#toast');t.textContent=msg;t.classList.add('show');setTimeout(function(){t.classList.remove('show')},2500);}
-  async function api(path,opts){opts=opts||{};if(opts.body){opts.body=JSON.stringify(opts.body);opts.headers={'Content-Type':'application/json'};}
-    var r=await fetch(path,opts);return r.json();}
+  async function api(path,opts){opts=opts||{};var headers={};var meta=document.querySelector('meta[name="csrf-token"]');
+    if(meta)headers['X-MDPUB-Token']=meta.getAttribute('content');
+    if(opts.body){opts.body=JSON.stringify(opts.body);headers['Content-Type']='application/json';}
+    opts.headers=Object.assign(headers,opts.headers||{});var r=await fetch(path,opts);return r.json();}
 
   async function loadArticles(){var r=await api('/api/articles');state.articles=r.data||[];
     $('#articles').innerHTML=state.articles.map(function(a){return '<button class="article-item" data-name="'+a.name+'">'+a.name+'<small>'+new Date(a.modifiedAt).toLocaleDateString()+'</small></button>'}).join('')||'<div style="color:var(--text-3);font-size:12px">暂无文章</div>';
@@ -163,13 +166,13 @@ button:focus-visible,a:focus-visible,input:focus-visible,textarea:focus-visible{
       var cred=p.hasCredential?'':' <span style="color:var(--danger)">· 未配凭据</span>';
       return '<div class="pcard"><div class="name">'+NAMES[p.id]+'</div><span class="st '+cls+'"><span class="dot"></span>'+label+'</span><div class="cap">v'+(p.version||'?')+cred+'</div></div>'}).join('');}
 
-  // 各平台所需凭据字段（与 CLI login 提示一致）
+  // 与适配器实际读取的字段保持一致；浏览器平台统一用 storageState
   var CRED_FIELDS={
     cnblogs:[['blogName','博客名'],['username','MetaWeblog 登录名'],['token','访问令牌']],
-    juejin:[['cookie','Cookie']],
-    csdn:[['cookie','Cookie']],
-    zhihu:[['storageStatePath','storageState 路径']],
-    wechat:[['appId','AppID'],['appSecret','AppSecret']]
+    juejin:[['storageState','会话凭据 JSON（storageState）']],
+    csdn:[['storageState','会话凭据 JSON（storageState）']],
+    zhihu:[['storageState','会话凭据 JSON（storageState）']],
+    wechat:[['storageState','会话凭据 JSON（storageState）']]
   };
   var CRED_HINTS={
     cnblogs:'在博客园后台「设置 → MetaWeblog 访问令牌」生成 token；登录名填博客园账号。三项必填。',
@@ -215,14 +218,18 @@ button:focus-visible,a:focus-visible,input:focus-visible,textarea:focus-visible{
     var hint=CRED_HINTS[platform]||'凭据经加密后仅保存在本机，不会上传。';
     var html='<div style="font-size:11.5px;font-weight:600;color:var(--text-2)">配置 '+NAMES[platform]+' 凭据</div>';
     html+='<div class="hint">'+hint+'</div>';
-    for(var i=0;i<fields.length;i++){html+='<div><label>'+fields[i][1]+'</label><input data-key="'+fields[i][0]+'" type="'+(fields[i][0]==='token'||fields[i][0]==='appSecret'||fields[i][0]==='cookie'?'password':'text')+'" placeholder="'+fields[i][1]+'" autocomplete="off"></div>';}
+    for(var i=0;i<fields.length;i++){var key=fields[i][0];var label=fields[i][1];
+      html+='<div><label>'+esc(label)+'</label>';
+      if(key==='storageState')html+='<textarea data-key="storageState" rows="4" placeholder=\'{"cookies":[],"origins":[]}\' style="min-height:80px;font:11px var(--mono)"></textarea>';
+      else html+='<input data-key="'+key+'" type="'+(key==='token'?'password':'text')+'" placeholder="'+esc(label)+'" autocomplete="off">';
+      html+='</div>';}
     html+='<div class="actions"><button class="primary" id="cred-save">保存</button><button id="cred-cancel">取消</button></div>';
     form.innerHTML=html;form.classList.add('open');
     $('#cred-save').onclick=function(){saveCred(platform)};
     $('#cred-cancel').onclick=function(){form.classList.remove('open')};}
 
   async function saveCred(platform){var form=$('#cred-form');var values={};var empty=false;
-    form.querySelectorAll('input[data-key]').forEach(function(inp){var v=inp.value.trim();if(!v)empty=true;values[inp.dataset.key]=v;});
+    form.querySelectorAll('input[data-key],textarea[data-key]').forEach(function(inp){var v=inp.value.trim();if(!v)empty=true;values[inp.dataset.key]=v;});
     if(empty){toast('请填全所有字段');return;}
     var r=await api('/api/credential',{method:'POST',body:{platform:platform,values:values}});
     if(!r.ok){toast('保存失败：'+r.error);return;}

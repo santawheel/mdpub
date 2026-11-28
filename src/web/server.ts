@@ -1,8 +1,9 @@
 import http from 'node:http';
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import { parseArticle, articleHash } from '../core/frontmatter.js';
-import { resolveArticlePath, ARTICLES_DIR, PROJECT_ROOT } from '../core/paths.js';
+import { parseArticle } from '../core/frontmatter.js';
+import { resolveArticlePath, ARTICLES_DIR } from '../core/paths.js';
 import { runPipeline } from '../core/pipeline.js';
 import { confirmRun } from '../core/confirm.js';
 import { loadManifest, manifestToViewModel } from '../core/manifest.js';
@@ -26,6 +27,7 @@ interface ApiResult {
   ok: boolean;
   data?: unknown;
   error?: string;
+  status?: number;
 }
 
 /** 本机 Web 单页服务：只绑回环地址，按需启动，闲置自动退出 */
@@ -33,6 +35,8 @@ export class WebServer {
   private server: http.Server | null = null;
   private idleTimer: NodeJS.Timeout | null = null;
   private activeTasks = 0;
+  /** 每次启动生成随机 CSRF token：任意本机网页无法跨域触发真实发布/清凭据 */
+  private csrfToken = crypto.randomBytes(24).toString('hex');
   private loginJobs = new Map<string, LoginStatus | { platform: PlatformId; state: 'idle'; message: string }>();
 
   constructor(private options: WebServerOptions) {}
@@ -111,14 +115,14 @@ export class WebServer {
 
     if (url.pathname === '/' || url.pathname === '/index.html') {
       res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
-      res.end(renderPage());
+      res.end(renderPage(this.csrfToken));
       return;
     }
 
     if (url.pathname.startsWith('/api/')) {
       try {
         const result = await this.handleApi(req, url);
-        const status = result.ok ? 200 : (result.error?.startsWith('未知接口') ? 404 : 400);
+        const status = result.status ?? (result.ok ? 200 : (result.error?.startsWith('未知接口') ? 404 : 400));
         res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8' });
         res.end(JSON.stringify(result));
       } catch (e) {
@@ -136,6 +140,20 @@ export class WebServer {
 
   private async handleApi(req: http.IncomingMessage, url: URL): Promise<ApiResult> {
     const pathname = url.pathname;
+
+    // 所有写操作要求同源页面携带的 CSRF token；阻止本机其他网页静调发布接口
+    if (req.method !== 'GET' && req.method !== 'HEAD') {
+      const token = req.headers['x-mdpub-token'];
+      const origin = req.headers.origin;
+      const host = req.headers.host;
+      let sameOrigin = true;
+      if (origin) {
+        try { sameOrigin = new URL(origin).host === host; } catch { sameOrigin = false; }
+      }
+      if (token !== this.csrfToken || !sameOrigin) {
+        return { ok: false, error: '安全校验失败：请刷新发布台页面后重试', status: 403 };
+      }
+    }
 
     // 列出文章
     if (pathname === '/api/articles' && req.method === 'GET') {

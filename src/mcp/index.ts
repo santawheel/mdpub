@@ -12,6 +12,7 @@ import { loadManifest, manifestToViewModel } from '../core/manifest.js';
 import { getAdapter, implementedPlatforms } from '../adapters/index.js';
 import { getRun, getTasks } from '../store/db.js';
 import { ALL_PLATFORMS, type PlatformId } from '../core/types.js';
+import { VERSION } from '../version.js';
 
 export interface ToolDefinition {
   name: string;
@@ -169,7 +170,7 @@ export function startMcp(): void {
           break;
         }
         case 'initialize':
-          respond({ protocolVersion: '2024-11-05', capabilities: { tools: {} }, serverInfo: { name: 'mdpub', version: '0.1.0' } });
+          respond({ protocolVersion: '2024-11-05', capabilities: { tools: {} }, serverInfo: { name: 'mdpub', version: VERSION } });
           break;
         default:
           respond(null, { code: -32601, message: `未知方法：${request.method}` });

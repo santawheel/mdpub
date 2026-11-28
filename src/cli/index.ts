@@ -9,13 +9,14 @@ import { getAdapter, implementedPlatforms } from '../adapters/index.js';
 import { getRun, getTasks } from '../store/db.js';
 import { setCredential, getCredential } from '../auth/credentials.js';
 import { ALL_PLATFORMS, type PlatformId } from '../core/types.js';
+import { VERSION } from '../version.js';
 
 const program = new Command();
 
 program
   .name('mdpub')
   .description('一次写作，五处分发：Markdown 统一发布工具')
-  .version('0.1.0');
+  .version(VERSION);
 
 type Action = (...args: any[]) => void | Promise<void>;
 
@@ -129,10 +130,11 @@ program
     }
     const hints: Record<PlatformId, string[]> = {
       cnblogs: ['blogName（博客名）', 'username（MetaWeblog 登录名）', 'token（访问令牌）'],
-      juejin: ['cookie'],
-      csdn: ['cookie'],
-      zhihu: ['storageStatePath'],
-      wechat: ['appId', 'appSecret'],
+      // 浏览器平台统一读 storageState；旧版 cookie/path/appId 提示已废弃
+      juejin: ['storageState（浏览器会话 JSON）'],
+      csdn: ['storageState（浏览器会话 JSON）'],
+      zhihu: ['storageState（浏览器会话 JSON）'],
+      wechat: ['storageState（浏览器会话 JSON）'],
     };
     const id = platform as PlatformId;
 

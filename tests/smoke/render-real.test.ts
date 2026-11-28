@@ -1,7 +1,4 @@
 import { describe, it, expect } from 'vitest';
-import fs from 'node:fs';
-import path from 'node:path';
-import os from 'node:os';
 import { findChromePath } from '../../src/auth/browser-login.js';
 import { renderMathPng, renderMermaidPng } from '../../src/assets/diagram.js';
 

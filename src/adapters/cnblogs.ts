@@ -6,7 +6,7 @@ import { getCredential } from '../auth/credentials.js';
 
 /** MetaWeblog XML-RPC 客户端（用 fetch 直接发 XML，避免额外依赖） */
 class MetaWeblogClient {
-  constructor(private endpoint: string, private username: string, private token: string) {}
+  constructor(private endpoint: string) {}
 
   private buildXml(method: string, params: unknown[]): string {
     const paramXml = params.map((p) => `<param><value>${toXmlValue(p)}</value></param>`).join('');
@@ -109,11 +109,7 @@ export class CnblogsAdapter implements Adapter {
   private client(): MetaWeblogClient | null {
     const cred = getCredential('cnblogs');
     if (!cred?.blogName || !cred?.username || !cred?.token) return null;
-    return new MetaWeblogClient(
-      `https://rpc.cnblogs.com/metaweblog/${cred.blogName}`,
-      cred.username,
-      cred.token,
-    );
+    return new MetaWeblogClient(`https://rpc.cnblogs.com/metaweblog/${cred.blogName}`);
   }
 
   validate(article: Article): ValidationResult {

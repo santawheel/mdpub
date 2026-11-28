@@ -2,7 +2,6 @@ import { describe, it, expect, beforeAll } from 'vitest';
 import fs from 'node:fs';
 import path from 'node:path';
 import { parseArticle, articleHash, templateFingerprint } from '../../src/core/frontmatter.js';
-import { collectAssets } from '../../src/assets/collect.js';
 import { runPipeline } from '../../src/core/pipeline.js';
 import { getAdapter, implementedPlatforms } from '../../src/adapters/index.js';
 import { getRun, getTasks } from '../../src/store/db.js';

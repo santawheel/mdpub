@@ -1,4 +1,4 @@
-import type { TaskStatus, PlatformId } from './types.js';
+import type { PlatformId } from './types.js';
 import { LOCKED_STATUSES } from './types.js';
 import { getTask } from '../store/db.js';
 

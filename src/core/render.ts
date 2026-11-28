@@ -35,7 +35,6 @@ const MATH_RE = /\$\$([\s\S]+?)\$\$|\$([^$\n]+?)\$/g;
  */
 export async function renderHtml(
   article: Article,
-  platform: PlatformId,
   assetUrls: Record<string, string>,
   assetHashMap: Map<string, string>,
   moveLinksOutside: boolean,
@@ -165,7 +164,6 @@ export function buildPayload(
 
   return renderHtml(
     article,
-    platform,
     assetUrls,
     assetHashMap,
     capabilities.externalLinkOutsideBody,

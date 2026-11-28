@@ -1,6 +1,6 @@
 {
   "name": "mdpub",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "一次写作，五处分发：Markdown 统一发布到博客园、掘金、CSDN、知乎、微信公众号",
   "type": "module",
   "bin": {
@@ -12,6 +12,8 @@
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "test:smoke": "vitest run tests/smoke",
+    "lint": "eslint src tests",
+    "check:version": "node scripts/check-version.mjs",
     "mdpub": "tsx src/cli/index.ts"
   },
   "dependencies": {
