@@ -70,7 +70,7 @@ export function getLoginHint(platform: PlatformId): string {
 }
 
 /** 找可用的 Chrome/Chromium 可执行文件 */
-function findChromePath(): string | undefined {
+export function findChromePath(): string | undefined {
   const candidates = [
     '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
     '/Applications/Chromium.app/Contents/MacOS/Chromium',

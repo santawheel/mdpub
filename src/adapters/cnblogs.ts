@@ -108,7 +108,7 @@ export class CnblogsAdapter implements Adapter {
       return {
         ok: false,
         message: '博客园凭据未配置（需要 blogName / username / token）',
-        recovery: 'mdpub login cnblogs',
+        recovery: 'mdpub login cnblogs --browser（推荐）或 --set key=value',
       };
     }
     try {
@@ -118,7 +118,7 @@ export class CnblogsAdapter implements Adapter {
       return {
         ok: false,
         message: `博客园鉴权失败：${(e as Error).message}`,
-        recovery: '请在博客园后台重新生成 MetaWeblog 访问令牌后执行 mdpub login cnblogs',
+        recovery: '请在博客园后台重新生成 MetaWeblog 访问令牌后执行 mdpub login cnblogs --browser',
       };
     }
   }

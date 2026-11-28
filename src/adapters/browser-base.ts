@@ -1,0 +1,264 @@
+/**
+ * 浏览器适配器共享基类：掘金/CSDN/知乎等无开放发布 API 的平台，
+ * 复用引导登录保存的 storageState，通过 Playwright 操作创作者后台建草稿。
+ *
+ * 设计原则（与 browser-login 一致）：
+ * - 只到草稿，不自动发表：发表是人为决策，尤其涉及粉丝触达/风控。
+ * - 选择器集中配置 + 多套 fallback；平台改版后只需改配置。
+ * - 页面操作封装为可单测的纯函数；失败信息明确，必要时保留窗口人工兜底。
+ * - 不自动过验证码/风控。
+ */
+import fs from 'node:fs';
+import type {
+  Adapter, Article, Capabilities, ValidationResult, AuthResult,
+  ExistingRef, Asset, DraftRef, PublishResult, VerifyResult, RenderedPayload, PlatformId,
+} from '../core/types.js';
+import { getCredential } from '../auth/credentials.js';
+import { findChromePath } from '../auth/browser-login.js';
+
+type Browser = import('playwright-core').Browser;
+type BrowserContext = import('playwright-core').BrowserContext;
+type Page = import('playwright-core').Page;
+
+/** 正文注入策略 */
+export type BodyMode = 'markdown' | 'html-clipboard' | 'html-text';
+
+export interface BrowserAdapterConfig {
+  platform: PlatformId;
+  name: string;
+  version: string;
+  capabilities: Capabilities;
+  /** 新建文章编辑器 URL */
+  editorUrl: string;
+  /** 标题输入框选择器（按顺序尝试） */
+  titleSelectors: string[];
+  /** 正文可编辑区选择器 */
+  bodySelectors: string[];
+  /** 保存草稿按钮选择器 */
+  saveSelectors: string[];
+  /** 正文注入方式 */
+  bodyMode: BodyMode;
+  /** 页面就绪标志：这些选择器全部出现才认为编辑器加载完成 */
+  readySelectors: string[];
+  /** 保存成功的 URL 特征（可选） */
+  savedUrlPattern?: RegExp;
+  /** 保存成功的页面文本特征（可选） */
+  savedTextHint?: string;
+  /** 是否需要点击激活标题（CSDN 隐藏 input） */
+  activateTitle?: boolean;
+  /** 是否用真实鼠标坐标点击（Vue 不响应 JS click） */
+  mouseClick?: boolean;
+  /** 是否移除遮罩层（CSDN mark-mask-box-div） */
+  removeMask?: string;
+  tagsSelectors?: { input: string[]; commitKey?: string };
+  summarySelectors?: string[];
+}
+
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+/** 从页面文本判断是否已保存草稿（纯函数，便于测试） */
+export function detectSaved(text: string, hint?: string): boolean {
+  if (!hint) return false;
+  return text.includes(hint);
+}
+
+/** 把第一个命中的选择器转成可用 locator；全部失败返回 null */
+async function firstLocator(page: Page, selectors: string[]) {
+  for (const sel of selectors) {
+    try {
+      const loc = page.locator(sel).first();
+      if (await loc.count()) return loc;
+    } catch { /* 试下一个 */ }
+  }
+  return null;
+}
+
+export class BrowserAdapter implements Adapter {
+  readonly id: PlatformId;
+  readonly version: string;
+  readonly capabilities: Capabilities;
+  private cfg: BrowserAdapterConfig;
+
+  constructor(cfg: BrowserAdapterConfig) {
+    this.cfg = cfg;
+    this.id = cfg.platform;
+    this.version = cfg.version;
+    this.capabilities = cfg.capabilities;
+  }
+
+  validate(article: Article): ValidationResult {
+    const errors: string[] = [];
+    const warnings: string[] = [];
+    const c = this.capabilities;
+    if (article.title.length > c.maxTitle) errors.push(`标题超过 ${c.maxTitle} 字`);
+    if (article.summary.length > c.maxSummary) errors.push(`摘要超过 ${c.maxSummary} 字`);
+    if (!article.tags.length) warnings.push('未设置标签，部分平台推荐 2-4 个标签');
+    return { errors, warnings };
+  }
+
+  async checkAuth(): Promise<AuthResult> {
+    const cred = getCredential(this.cfg.platform);
+    if (!cred?.storageState) {
+      return { ok: false, message: `${this.cfg.name} 未登录（缺少 storageState）`, recovery: `mdpub login ${this.cfg.platform} --browser` };
+    }
+    try {
+      const state = JSON.parse(cred.storageState);
+      const cookies = state.cookies ?? [];
+      if (!cookies.length) throw new Error('会话为空');
+      return { ok: true, message: `${this.cfg.name} 会话凭据存在（${cookies.length} 个 Cookie）` };
+    } catch (e) {
+      return { ok: false, message: `${this.cfg.name} 会话凭据损坏：${(e as Error).message}`, recovery: `mdpub login ${this.cfg.platform} --browser` };
+    }
+  }
+
+  async findExisting(_article: Article): Promise<ExistingRef | null> {
+    // 浏览器平台做标题级查重成本高且易误判，交给用户人工在草稿箱核对；不阻塞发布
+    return null;
+  }
+
+  async uploadAssets(_assets: Asset[], _article: Article): Promise<Record<string, string>> {
+    // 浏览器平台不预上传素材：正文里的图片引用由渲染层处理（data URI / 平台粘贴时转存）
+    return {};
+  }
+
+  async createDraft(payload: RenderedPayload, _assetUrls: Record<string, string>, dryRun: boolean): Promise<DraftRef> {
+    if (dryRun) {
+      return {
+        id: `dryrun-${this.cfg.platform}-${payload.title.slice(0, 10)}`,
+        platform: this.cfg.platform,
+        dryRun: true,
+        note: `dry-run：将向 ${this.cfg.name} 编辑器写入 ${payload.body.length} 字符正文并保存草稿`,
+      };
+    }
+    return this.doCreateDraft(payload);
+  }
+
+  private async doCreateDraft(payload: RenderedPayload): Promise<DraftRef> {
+    const cred = getCredential(this.cfg.platform);
+    if (!cred?.storageState) throw new Error(`${this.cfg.name} 未登录，请先执行 mdpub login ${this.cfg.platform} --browser`);
+    const chromePath = findChromePath();
+    if (!chromePath) throw new Error('未找到本机 Chrome/Chromium，无法执行浏览器发布');
+
+    let pw: typeof import('playwright-core');
+    try {
+      pw = await import('playwright-core');
+    } catch {
+      throw new Error('缺少 playwright-core 依赖');
+    }
+
+    const browser: Browser = await pw.chromium.launch({
+      executablePath: chromePath,
+      headless: false,
+      args: ['--no-first-run', '--no-default-browser-check'],
+    });
+    const context = await browser.newContext({ storageState: JSON.parse(cred.storageState) });
+    const page = await context.newPage();
+    let keepOpen = false;
+
+    try {
+      await page.goto(this.cfg.editorUrl, { waitUntil: 'domcontentloaded', timeout: 60000 });
+
+      // 等待编辑器就绪：关键选择器全部出现（比固定 sleep 可靠）
+      for (const sel of this.cfg.readySelectors) {
+        await page.locator(sel).first().waitFor({ state: 'visible', timeout: 30000 });
+      }
+      if (this.cfg.removeMask) {
+        await page.evaluate((maskSel) => {
+          document.querySelectorAll(maskSel).forEach((el) => el.remove());
+        }, this.cfg.removeMask).catch(() => {});
+      }
+
+      // 标题
+      const titleLoc = await firstLocator(page, this.cfg.titleSelectors);
+      if (!titleLoc) throw new Error(`找不到标题输入框（尝试：${this.cfg.titleSelectors.join(', ')}）`);
+      if (this.cfg.activateTitle) {
+        const disp = await firstLocator(page, ['.article-bar__title-display']);
+        if (disp) await disp.click();
+      }
+      await titleLoc.fill(payload.title);
+
+      // 正文
+      const bodyLoc = await firstLocator(page, this.cfg.bodySelectors);
+      if (!bodyLoc) throw new Error(`找不到正文编辑区（尝试：${this.cfg.bodySelectors.join(', ')}）`);
+      await bodyLoc.click();
+      if (this.cfg.bodyMode === 'markdown' || this.cfg.bodyMode === 'html-text') {
+        await bodyLoc.fill(payload.body);
+      } else {
+        // 富文本：用剪贴板合成 text/html 粘贴，保留格式
+        await pasteHtml(page, payload.body);
+      }
+
+      // 标签（可选）
+      if (this.cfg.tagsSelectors && payload.tags.length) {
+        const tagInput = await firstLocator(page, this.cfg.tagsSelectors.input);
+        if (tagInput) {
+          for (const tag of payload.tags.slice(0, 5)) {
+            await tagInput.fill(tag).catch(() => {});
+            await page.keyboard.press(this.cfg.tagsSelectors.commitKey ?? 'Enter').catch(() => {});
+            await sleep(200);
+          }
+        }
+      }
+
+      // 摘要（可选）
+      if (this.cfg.summarySelectors && payload.summary) {
+        const summaryLoc = await firstLocator(page, this.cfg.summarySelectors);
+        if (summaryLoc) await summaryLoc.fill(payload.summary).catch(() => {});
+      }
+
+      // 保存草稿
+      const saveLoc = await firstLocator(page, this.cfg.saveSelectors);
+      if (!saveLoc) throw new Error(`找不到保存草稿按钮（尝试：${this.cfg.saveSelectors.join(', ')}）`);
+      if (this.cfg.mouseClick) {
+        const box = await saveLoc.boundingBox();
+        if (box) await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+        else await saveLoc.click({ force: true });
+      } else {
+        await saveLoc.click();
+      }
+      await sleep(3000);
+
+      // 结果判定：URL 特征 / 页面文本特征；都没有则以"无异常即认为已保存"
+      const url = page.url();
+      const text = await page.locator('body').innerText().catch(() => '');
+      const urlOk = this.cfg.savedUrlPattern ? this.cfg.savedUrlPattern.test(url) : false;
+      const textOk = detectSaved(text, this.cfg.savedTextHint);
+      const draftId = url.match(/\/(?:p|article|drafts?)\/(\d+)/)?.[1] ?? `browser-${this.cfg.platform}-${Date.now()}`;
+
+      return {
+        id: draftId,
+        platform: this.cfg.platform,
+        dryRun: false,
+        note: `已在 ${this.cfg.name} 编辑器保存草稿（URL：${url}${urlOk || textOk ? '，已确认保存信号' : '，未捕获明确保存信号，请在草稿箱核对'}）`,
+      };
+    } catch (e) {
+      keepOpen = true; // 失败保留窗口，用户可人工补完
+      throw new Error(`${this.cfg.name} 建草稿失败：${(e as Error).message}。浏览器窗口已保留，可手动检查/补完。`);
+    } finally {
+      if (!keepOpen) await browser.close().catch(() => {});
+    }
+  }
+
+  // eslint-disable-next-line @typescript-eslint/no-unused-vars
+  async publish(_draftRef: DraftRef): Promise<PublishResult> {
+    // 按既定边界：浏览器平台不自动发表，发表由用户在平台后台人工完成
+    return { id: _draftRef.id, platform: this.cfg.platform, status: 'manual-required', url: undefined };
+  }
+
+  async verify(ref: DraftRef | PublishResult): Promise<VerifyResult> {
+    if ('dryRun' in ref && ref.dryRun) return { ok: true, status: 'dryrun', message: 'dry-run 跳过回读' };
+    // 浏览器草稿不主动回读（会再次占用登录态/触发风控）；以建草稿时的判定为准
+    return { ok: true, status: 'draft', message: `${this.cfg.name} 草稿已写入，请在平台草稿箱人工核对后发表` };
+  }
+}
+
+/** 富文本粘贴：合成 ClipboardEvent 的 text/html */
+async function pasteHtml(page: Page, html: string): Promise<void> {
+  await page.evaluate((content) => {
+    const dt = new DataTransfer();
+    dt.setData('text/html', content);
+    dt.setData('text/plain', content.replace(/<[^>]+>/g, ''));
+    const evt = new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true });
+    document.activeElement?.dispatchEvent(evt);
+  }, html);
+}
