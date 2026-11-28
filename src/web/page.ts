@@ -71,6 +71,7 @@ textarea{width:100%;min-height:340px;border:1px solid var(--border);border-radiu
 .sheet-card{border:1px solid var(--border);border-radius:8px;padding:12px;margin-bottom:12px;background:var(--surface-2)}
 .sheet-card h4{margin:0 0 6px;font-size:13px}.sheet-card pre{white-space:pre-wrap;word-break:break-word;max-height:140px;overflow:auto;background:var(--surface);border:1px solid var(--border);border-radius:6px;padding:8px;font:11px/1.6 var(--mono);color:var(--text-2)}
 .err-box{margin-top:10px;padding:8px 10px;border-radius:7px;background:var(--danger-soft);border:1px solid var(--danger-border);color:var(--danger);font-size:12px;display:none}
+.link-btn{background:none;border:none;color:var(--brand);padding:0;font-size:11px;cursor:pointer;text-decoration:underline;font-family:inherit}
 button:focus-visible,a:focus-visible,input:focus-visible,textarea:focus-visible{outline:2px solid var(--brand);outline-offset:2px}
 @media(max-width:900px){.layout{grid-template-columns:1fr}.platform-grid{grid-template-columns:repeat(2,1fr)}}
 </style>
@@ -184,13 +185,13 @@ button:focus-visible,a:focus-visible,input:focus-visible,textarea:focus-visible{
       var st=state.loginJobs[p.id];var busy=st&&(st.state==='starting'||st.state==='waiting');
       var tag=p.hasCredential?'<span style="color:var(--success)">● 已连接</span>':'<span style="color:var(--text-3)">○ 未连接</span>';
       if(busy)tag='<span style="color:var(--brand)">◌ 登录中…</span>';
-      var link=busy?'<span style="color:var(--text-3);font-size:11px">处理中</span>':'<a data-plat="'+p.id+'">'+(p.hasCredential?'重新连接':'连接 ›')+'</a>';
+      var link=busy?'<span style="color:var(--text-3);font-size:11px">处理中</span>':'<button class="link-btn" data-plat="'+p.id+'" aria-label="连接 '+esc(NAMES[p.id])+'">'+(p.hasCredential?'重新连接':'连接 ›')+'</button>';
       return '<div class="cred-row"><span>'+NAMES[p.id]+' '+tag+'</span>'+link+'</div>'
     }).join('')||'<div style="color:var(--text-3);font-size:12px">暂无已实现平台</div>';
-    document.querySelectorAll('#cred-list a[data-plat]').forEach(function(a){a.onclick=function(){startLogin(a.dataset.plat)};});
+    document.querySelectorAll('#cred-list button[data-plat]').forEach(function(b){b.onclick=function(){startLogin(b.dataset.plat)};});
     // 手动填写兜底入口
     var manual=document.createElement('div');manual.style.cssText='margin-top:8px;font-size:10.5px;color:var(--text-3)';
-    manual.innerHTML='连接失败？<a id="manual-link" style="color:var(--brand);cursor:pointer">手动填凭据 ›</a>';
+    manual.innerHTML='连接失败？<button class="link-btn" id="manual-link">手动填凭据 ›</button>';
     $('#cred-list').appendChild(manual);
     $('#manual-link').onclick=function(){openCredForm(impl.length?impl[0].id:'cnblogs')};}
 
@@ -232,7 +233,7 @@ button:focus-visible,a:focus-visible,input:focus-visible,textarea:focus-visible{
     form.querySelectorAll('input[data-key],textarea[data-key]').forEach(function(inp){var v=inp.value.trim();if(!v)empty=true;values[inp.dataset.key]=v;});
     if(empty){toast('请填全所有字段');return;}
     var r=await api('/api/credential',{method:'POST',body:{platform:platform,values:values}});
-    if(!r.ok){toast('保存失败：'+r.error);return;}
+    if(!r.ok){toast('保存失败：'+r.error);showError(r.error);return;}
     toast(NAMES[platform]+' 凭据已加密保存');log(NAMES[platform]+' 凭据已更新');
     form.classList.remove('open');await loadPlatforms();}
 
@@ -243,7 +244,12 @@ button:focus-visible,a:focus-visible,input:focus-visible,textarea:focus-visible{
     log('已载入 '+name);}
 
   async function validate(){if(!state.current){toast('请先选择文章');return;}
-    var r=await api('/api/validate',{method:'POST',body:{name:state.current,platforms:ALL}});if(!r.ok){toast(r.error);return;}
+    var btn=$('#btn-validate');btn.disabled=true;btn.textContent='校验中…';btn.setAttribute('aria-busy','true');
+    var r;
+    try{r=await api('/api/validate',{method:'POST',body:{name:state.current,platforms:ALL}});}
+    catch(e){showError('请求失败：'+e.message);return;}
+    finally{btn.disabled=false;btn.textContent='校验';btn.removeAttribute('aria-busy');}
+    if(!r.ok){toast(r.error);showError(r.error);return;}
     var d=r.data;var html='<p><b>'+d.title+'</b> · '+d.tags.join(' / ')+'</p>';
     for(var w of d.warnings)html+='<p style="color:var(--warn)">⚠ '+w+'</p>';
     html+='<table><tr><th>平台</th><th>结果</th></tr>';
@@ -252,8 +258,12 @@ button:focus-visible,a:focus-visible,input:focus-visible,textarea:focus-visible{
     html+='</table>';$('#validation-report').innerHTML=html;$('#validation-section').style.display='block';log('校验完成');}
 
   async function run(dryRun){if(!state.current){toast('请先选择文章');return;}
-    $('#btn-draft').disabled=true;log('开始处理（'+(dryRun?'dry-run':'真实')+'）…');
-    var r=await api('/api/run',{method:'POST',body:{name:state.current,platforms:ALL,dryRun:dryRun}});$('#btn-draft').disabled=false;
+    var btn=$('#btn-draft');btn.disabled=true;btn.textContent='生成中…';btn.setAttribute('aria-busy','true');
+    log('开始处理（'+(dryRun?'dry-run':'真实')+'）…');
+    var r;
+    try{r=await api('/api/run',{method:'POST',body:{name:state.current,platforms:ALL,dryRun:dryRun}});}
+    catch(e){showError('请求失败：'+e.message);toast('请求失败');return;}
+    finally{btn.disabled=false;btn.textContent='生成草稿';btn.removeAttribute('aria-busy');}
     if(!r.ok){toast(r.error);log('失败：'+r.error);showError(r.error);return;}
     clearError();
     var d=r.data;state.runId=d.runId;state.results=d.results;renderPlatformGrid();loadRuns();
@@ -302,7 +312,11 @@ button:focus-visible,a:focus-visible,input:focus-visible,textarea:focus-visible{
   $('#btn-new').onclick=function(){var name='new-'+Date.now()+'.md';var content='---\\ntitle: 新文章\\ntags: []\\n---\\n\\n开始写作…\\n';
     api('/api/article',{method:'POST',body:{name:name,content:content}}).then(function(){loadArticles();selectArticle(name);log('已新建 '+name)});};
   $('#btn-save').onclick=function(){if(!state.current){toast('请先选择文章');return;}
-    api('/api/article',{method:'POST',body:{name:state.current,content:$('#editor').value}}).then(function(r){if(r.ok){toast('已保存');log('已保存 '+state.current)}});};
+    var btn=$('#btn-save');btn.disabled=true;btn.textContent='保存中…';btn.setAttribute('aria-busy','true');
+    api('/api/article',{method:'POST',body:{name:state.current,content:$('#editor').value}})
+      .then(function(r){if(r.ok){toast('已保存');log('已保存 '+state.current);clearError();}else{showError(r.error);}})
+      .catch(function(e){showError('保存失败：'+e.message);})
+      .finally(function(){btn.disabled=false;btn.textContent='保存';btn.removeAttribute('aria-busy');});};
   $('#btn-validate').onclick=validate;
   $('#btn-draft').onclick=function(){run(!($('#chk-live')&&$('#chk-live').checked))};
   $('#btn-publish').onclick=confirm;
