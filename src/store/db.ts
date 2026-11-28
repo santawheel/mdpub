@@ -1,16 +1,41 @@
-import Database from 'better-sqlite3';
 import fs from 'node:fs';
-import path from 'node:path';
 import { DB_PATH, DATA_DIR } from '../core/paths.js';
 import type { RunRecord, TaskRecord, TaskStatus, PlatformId } from '../core/types.js';
 
-let db: Database.Database | null = null;
+// 使用 Node 内置 sqlite（22.5+ / 24+ 均支持），不再依赖 better-sqlite3 原生模块。
+// 原生模块与 Node ABI 绑定，换 Node 版本即失效（v22 编的模块在 v24 上无法加载）。
+//
+// 用 process.getBuiltinModule 取模块，避免打包器把 `node:sqlite` 改写成裸 `sqlite`
+// 导致 ERR_MODULE_NOT_FOUND。旧版 22.5–22.14 没有该方法，回退到动态 import。
+type DatabaseSyncType = InstanceType<typeof import('node:sqlite').DatabaseSync>;
+const getSqlite = (): { DatabaseSync: typeof import('node:sqlite').DatabaseSync } => {
+  const getter = (process as unknown as {
+    getBuiltinModule?: (name: string) => { DatabaseSync: typeof import('node:sqlite').DatabaseSync } | undefined;
+  }).getBuiltinModule;
+  const builtin = getter?.call(process, 'node:sqlite');
+  if (builtin) return builtin;
+  throw new Error('当前 Node 版本不支持内置 sqlite，请升级到 Node 22.5+ 或 24+');
+};
 
-export function getDb(): Database.Database {
+let db: DatabaseSyncType | null = null;
+
+/** 手动事务：内置 DatabaseSync 没有 transaction() 方法 */
+function transaction(fn: () => void): void {
+  db!.exec('BEGIN');
+  try {
+    fn();
+    db!.exec('COMMIT');
+  } catch (e) {
+    db!.exec('ROLLBACK');
+    throw e;
+  }
+}
+
+export function getDb(): DatabaseSyncType {
   if (db) return db;
   fs.mkdirSync(DATA_DIR, { recursive: true });
-  db = new Database(DB_PATH);
-  db.pragma('journal_mode = WAL');
+  db = new (getSqlite().DatabaseSync)(DB_PATH);
+  db.exec('PRAGMA journal_mode = WAL');
   db.exec(`
     CREATE TABLE IF NOT EXISTS runs (
       id TEXT PRIMARY KEY,
@@ -90,10 +115,10 @@ export function createRun(
     INSERT INTO tasks (run_id, platform, status, created_at, updated_at)
     VALUES (?, ?, 'planned', ?, ?)
   `);
-  database.transaction(() => {
+  transaction(() => {
     insertRun.run(runId, articlePath, articleHash, ts, ts);
     for (const p of platforms) insertTask.run(runId, p, ts, ts);
-  })();
+  });
 }
 
 export function getRun(runId: string): RunRecord | undefined {
@@ -178,7 +203,8 @@ export function updateTask(runId: string, platform: PlatformId, update: TaskUpda
   if (fields.length === 0) return;
   fields.push('updated_at = ?');
   values.push(now(), runId, platform);
-  getDb().prepare(`UPDATE tasks SET ${fields.join(', ')} WHERE run_id = ? AND platform = ?`).run(...values);
+  getDb().prepare(`UPDATE tasks SET ${fields.join(', ')} WHERE run_id = ? AND platform = ?`)
+    .run(...(values as Parameters<ReturnType<DatabaseSyncType['prepare']>['run']>));
 }
 
 /** 资产缓存：命中返回本地路径 */

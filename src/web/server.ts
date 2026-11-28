@@ -50,18 +50,46 @@ export class WebServer {
   async start(): Promise<void> {
     const host = this.options.host ?? '127.0.0.1';
     this.server = http.createServer((req, res) => this.handle(req, res));
-    await new Promise<void>((resolve) => {
-      this.server!.listen(this.options.port, host, () => resolve());
-    });
-    console.log(`mdpub 本机服务已启动：http://${host}:${this.options.port}`);
+
+    // 端口被占用时自动向后寻找可用端口，避免直接抛 EADDRINUSE 崩溃
+    let port = this.options.port;
+    for (let attempt = 0; attempt < 20; attempt++) {
+      const result = await new Promise<'ok' | 'busy'>((resolve, reject) => {
+        const onError = (e: NodeJS.ErrnoException) => {
+          this.server!.off('listening', onListening);
+          if (e.code === 'EADDRINUSE') resolve('busy');
+          else reject(e);
+        };
+        const onListening = () => {
+          this.server!.off('error', onError);
+          resolve('ok');
+        };
+        this.server!.once('error', onError);
+        this.server!.once('listening', onListening);
+        this.server!.listen(port, host);
+      });
+      if (result === 'ok') break;
+      if (attempt === 0) console.log(`端口 ${port} 已被占用，正在寻找可用端口…`);
+      port++;
+    }
+    this.options.port = port;
+
+    const url = `http://${host}:${port}`;
+    console.log('');
+    console.log('  mdpub 发布台已启动');
+    console.log(`  ${url}`);
+    console.log('  在浏览器打开上面的地址即可使用（若未自动打开，请手动复制）');
+    console.log('  服务只监听本机地址，闲置 10 分钟自动退出；按 Ctrl+C 停止');
+    console.log('');
     this.resetIdleTimer();
 
     if (this.options.openBrowser !== false) {
-      const url = `http://${host}:${this.options.port}`;
       import('node:child_process').then(({ exec }) => {
         // macOS: open / Linux: xdg-open / Windows: start
         const cmd = process.platform === 'darwin' ? 'open' : process.platform === 'win32' ? 'start' : 'xdg-open';
-        exec(`${cmd} "${url}"`, () => {});
+        exec(`${cmd} "${url}"`, (err) => {
+          if (err) console.log(`  自动打开浏览器失败，请手动访问 ${url}`);
+        });
       });
     }
   }

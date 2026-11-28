@@ -111,7 +111,8 @@ textarea{width:100%;min-height:340px;border:1px solid var(--border);border-radiu
 
   async function loadArticles(){var r=await api('/api/articles');state.articles=r.data||[];
     $('#articles').innerHTML=state.articles.map(function(a){return '<button class="article-item" data-name="'+a.name+'">'+a.name+'<small>'+new Date(a.modifiedAt).toLocaleDateString()+'</small></button>'}).join('')||'<div style="color:var(--text-3);font-size:12px">暂无文章</div>';
-    document.querySelectorAll('.article-item').forEach(function(b){b.onclick=function(){selectArticle(b.dataset.name)};});}
+    document.querySelectorAll('.article-item').forEach(function(b){b.onclick=function(){selectArticle(b.dataset.name)};});
+    if(state.articles.length)await selectArticle(state.articles[0].name);}
 
   async function loadPlatforms(){var r=await api('/api/platforms');state.platforms=r.data||[];
     $('#platforms').innerHTML=state.platforms.map(function(p){var icon=p.hasCredential?'●':'○';var color=p.hasCredential?'var(--success)':'var(--text-3)';

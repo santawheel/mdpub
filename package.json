@@ -15,7 +15,6 @@
     "mdpub": "tsx src/cli/index.ts"
   },
   "dependencies": {
-    "better-sqlite3": "^11.8.1",
     "chalk": "^5.4.1",
     "commander": "^12.1.0",
     "gray-matter": "^4.0.3",
@@ -33,7 +32,6 @@
     "zod": "^3.24.2"
   },
   "devDependencies": {
-    "@types/better-sqlite3": "^7.6.12",
     "@types/js-yaml": "^4.0.9",
     "@types/mdast": "^4.0.4",
     "@types/mime-types": "^2.1.4",
@@ -45,6 +43,6 @@
     "vitest": "^3.0.5"
   },
   "engines": {
-    "node": ">=20"
+    "node": ">=22.5"
   }
 }

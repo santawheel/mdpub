@@ -48,7 +48,7 @@ node dist/cli/index.js confirm <runId> --live
 
 Web 发布台默认全程演练；勾选工具栏「真实模式」后，生成草稿与确认发布才会调用平台接口，且确认前仍有 `window.confirm` 二次拦截。
 
-> 依赖已随工程提供 `node_modules`。本环境一次性安装全部包会触发 I/O 限制，如需重装请分批 `pnpm add`；`better-sqlite3` 原生绑定需 `npx node-gyp rebuild`。
+> 依赖已随工程提供 `node_modules`。本环境一次性安装全部包会触发 I/O 限制，如需重装请分批 `pnpm add`。数据库使用 Node 内置的 `node:sqlite`，需 Node 22.5+ 或 24+，**无原生模块、不受 Node 版本切换影响**（早期版本的 `better-sqlite3` 曾因 ABI 不匹配在换 Node 后崩溃，已移除）。v22 运行时会打印一条 `ExperimentalWarning`，可忽略。
 
 ## 命令面
 
