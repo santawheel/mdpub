@@ -16,9 +16,10 @@ const TRANSITIONS: Record<TaskStatus, TaskStatus[]> = {
   rendering: ['drafted', 'failed'],
   drafted: ['awaiting_confirm', 'failed'],
   awaiting_confirm: ['publishing', 'failed'],
-  publishing: ['verifying', 'failed'],
-  verifying: ['published', 'failed'],
+  publishing: ['verifying', 'manual-required', 'failed'],
+  verifying: ['published', 'manual-required', 'failed'],
   published: [],
+  'manual-required': [],
   failed: ['planned'],
   skipped: ['planned'],
 };

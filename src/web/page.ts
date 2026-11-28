@@ -232,7 +232,7 @@ textarea{width:100%;min-height:340px;border:1px solid var(--border);border-radiu
 
   async function confirm(){if(!state.runId){toast('请先生成草稿');return;}
     var live=$('#chk-live')&&$('#chk-live').checked;
-    var msg=live?'【真实发表】将调用平台接口发表草稿，公众号自动跳过。确认继续？':'演练确认：不会改动任何平台状态。确认继续？';
+    var msg=live?'【真实发表】仅博客园会真实发表；掘金/CSDN/知乎/公众号只保存草稿，需到各平台后台人工发表。确认继续？':'演练确认：不会改动任何平台状态。确认继续？';
     if(!window.confirm(msg))return;
     $('#btn-publish').disabled=true;
     var r=await api('/api/confirm',{method:'POST',body:{runId:state.runId,platforms:ALL,dryRun:!live}});
@@ -240,7 +240,7 @@ textarea{width:100%;min-height:340px;border:1px solid var(--border);border-radiu
     var d=r.data;var html='<table><tr><th>平台</th><th>状态</th><th>说明</th></tr>';
     for(var p of Object.keys(d)){var x=d[p];html+='<tr><td>'+NAMES[p]+'</td><td>'+x.status+'</td><td>'+(x.message||'')+'</td></tr>';}
     html+='</table>';$('#result-report').innerHTML=html;
-    log(live?'真实发表流程完成':'确认演练完成（状态未改动）');toast(live?'发表流程完成':'演练完成（未真实发表）');}
+    log(live?'发表流程完成（博客园真实发表，其余平台为草稿待人工）':'确认演练完成（状态未改动）');toast(live?'流程完成：草稿型平台需人工发表':'演练完成（未真实发表）');}
 
   $('#btn-new').onclick=function(){var name='new-'+Date.now()+'.md';var content='---\\ntitle: 新文章\\ntags: []\\n---\\n\\n开始写作…\\n';
     api('/api/article',{method:'POST',body:{name:name,content:content}}).then(function(){loadArticles();selectArticle(name);log('已新建 '+name)});};

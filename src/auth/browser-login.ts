@@ -172,7 +172,7 @@ export async function guideLogin(
       keepOpen = opts.keepOpenOnFail ?? false;
       const mins = Math.round(timeoutMs / 60000 * 10) / 10;
       const msg = `等待登录超时（${mins} 分钟）。若你已登录但未被检测到，可能平台改版导致识别信号失效。`;
-      onStatus({ platform, state: 'failed', message: msg, detail: '请手动关闭浏览器窗口后重试。' });
+      onStatus({ platform, state: 'failed', message: msg, detail: '浏览器窗口已关闭，请重新点击连接重试。' });
       return { platform, state: 'failed', message: msg };
     }
 
@@ -275,7 +275,7 @@ async function grabCnblogsCredentials(
       return {
         ok: false,
         message: `未能从设置页自动抓取：${missing}`,
-        detail: '浏览器已保留，请在设置页勾选「允许 MetaWeblog 博客客户端访问」并显示令牌后，手动执行 mdpub login cnblogs 配置。',
+        detail: '请在设置页勾选「允许 MetaWeblog 博客客户端访问」并显示令牌后重新连接，或手动执行 mdpub login cnblogs 配置。',
       };
     }
 

@@ -154,13 +154,27 @@ export class BrowserAdapter implements Adapter {
     const context = await browser.newContext({ storageState: JSON.parse(cred.storageState) });
     const page = await context.newPage();
     let keepOpen = false;
+    // 与登录引导一致：用户关窗要立即感知，不能卡在页面操作上还误报「窗口已保留」
+    let closedByUser = false;
+    const markClosed = () => { closedByUser = true; };
+    browser.on('disconnected', markClosed);
+    page.on('close', markClosed);
 
     try {
       await page.goto(this.cfg.editorUrl, { waitUntil: 'domcontentloaded', timeout: 60000 });
 
       // 等待编辑器就绪：关键选择器全部出现（比固定 sleep 可靠）
-      for (const sel of this.cfg.readySelectors) {
-        await page.locator(sel).first().waitFor({ state: 'visible', timeout: 30000 });
+      // 超时时先看是不是会话过期跳到了登录页，给出可执行的提示而非笼统超时
+      try {
+        for (const sel of this.cfg.readySelectors) {
+          await page.locator(sel).first().waitFor({ state: 'visible', timeout: 30000 });
+        }
+      } catch (e) {
+        const url = page.url();
+        if (/login|signin|passport/i.test(url)) {
+          throw new Error(`${this.cfg.name} 登录态已失效（跳转到 ${url}），请重新执行 mdpub login ${this.cfg.platform} --browser`);
+        }
+        throw e;
       }
       if (this.cfg.removeMask) {
         await page.evaluate((maskSel) => {
@@ -232,8 +246,15 @@ export class BrowserAdapter implements Adapter {
         note: `已在 ${this.cfg.name} 编辑器保存草稿（URL：${url}${urlOk || textOk ? '，已确认保存信号' : '，未捕获明确保存信号，请在草稿箱核对'}）`,
       };
     } catch (e) {
-      keepOpen = true; // 失败保留窗口，用户可人工补完
-      throw new Error(`${this.cfg.name} 建草稿失败：${(e as Error).message}。浏览器窗口已保留，可手动检查/补完。`);
+      const raw = (e as Error).message ?? '';
+      // 关窗事件可能比异常晚到一瞬，给极短窗口让事件落地
+      if (!closedByUser && !page.isClosed() && browser.isConnected()) await sleep(200);
+      const windowGone = closedByUser || page.isClosed() || !browser.isConnected()
+        || /target closed|browser has been closed|page has been closed|session closed/i.test(raw);
+      // 只有窗口还在时才保留供人工补完；窗口已关却不开 browser.close 会泄漏进程
+      keepOpen = !windowGone;
+      const tail = windowGone ? '浏览器窗口已关闭。' : '浏览器窗口已保留，可手动检查/补完。';
+      throw new Error(`${this.cfg.name} 建草稿失败：${raw}。${tail}`);
     } finally {
       if (!keepOpen) await browser.close().catch(() => {});
     }

@@ -7,7 +7,7 @@ import { runPipeline } from '../core/pipeline.js';
 import { confirmRun } from '../core/confirm.js';
 import { getRun, getTasks } from '../store/db.js';
 import { getAdapter, implementedPlatforms } from '../adapters/index.js';
-import { setCredential, getCredential } from '../auth/credentials.js';
+import { setCredential, clearCredential, hasCredential } from '../auth/credentials.js';
 import { guideLogin, getLoginHint, type LoginStatus } from '../auth/browser-login.js';
 import { ALL_PLATFORMS, type PlatformId } from '../core/types.js';
 import { renderPage } from './page.js';
@@ -246,12 +246,11 @@ export class WebServer {
       const platforms = [];
       for (const p of ALL_PLATFORMS) {
         const adapter = getAdapter(p);
-        const cred = getCredential(p);
         platforms.push({
           id: p,
           implemented: implementedPlatforms().includes(p),
           version: adapter?.version,
-          hasCredential: !!cred,
+          hasCredential: hasCredential(p),
           capabilities: adapter?.capabilities,
         });
       }
@@ -270,7 +269,7 @@ export class WebServer {
     if (pathname === '/api/credential' && req.method === 'DELETE') {
       const body = await readJson<{ platform: PlatformId }>(req);
       if (!body.platform || !ALL_PLATFORMS.includes(body.platform)) return { ok: false, error: '未知平台' };
-      setCredential(body.platform, {});
+      clearCredential(body.platform);
       return { ok: true, data: { platform: body.platform } };
     }
 

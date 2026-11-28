@@ -75,10 +75,19 @@ export function setCredential(platform: PlatformId, values: Record<string, strin
   saveCredentials(creds);
 }
 
+/** 真正移除某平台的凭据。setCredential 是合并语义，传 {} 不会删除已有字段。 */
+export function clearCredential(platform: PlatformId): void {
+  const creds = loadCredentials();
+  delete creds[platform];
+  saveCredentials(creds);
+}
+
 export function getCredential(platform: PlatformId): Record<string, string> | null {
   return loadCredentials()[platform] ?? null;
 }
 
 export function hasCredential(platform: PlatformId): boolean {
-  return getCredential(platform) !== null;
+  const cred = getCredential(platform);
+  // 清空凭据会留下 {}，必须按实际字段判断，否则「清除凭据」后仍显示已配置
+  return !!cred && Object.values(cred).some((v) => typeof v === 'string' && v.length > 0);
 }

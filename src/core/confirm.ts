@@ -58,15 +58,33 @@ export async function confirmRun(
     try {
       updateTask(runId, platform, { status: 'publishing' });
       const publishResult = await adapter.publish({ id: task.draftId, platform, dryRun: false });
+
+      // 草稿型平台（掘金/CSDN/知乎）只把内容存进草稿箱，发表需人工。
+      // 不能因为 verify.ok 就标 published——那会伪造回执、还会把任务锁成"已发布"。
+      if (publishResult.status === 'manual-required') {
+        updateTask(runId, platform, {
+          status: 'manual-required',
+          postId: publishResult.id,
+          error: undefined,
+        });
+        results[platform] = {
+          status: 'manual-required',
+          message: `草稿已存入 ${platform} 后台，请人工核对后发表（工具不会标记为已发布）`,
+        };
+        continue;
+      }
+
       const verify = await adapter.verify(publishResult);
+      // 只有适配器明确返回 published 且回读成功，才算真正发表
+      const reallyPublished = publishResult.status === 'published' && verify.ok;
       updateTask(runId, platform, {
-        status: verify.ok ? 'published' : 'failed',
+        status: reallyPublished ? 'published' : 'failed',
         postId: publishResult.id,
         url: verify.url,
-        error: verify.ok ? undefined : verify.message,
+        error: reallyPublished ? undefined : verify.message,
       });
       results[platform] = {
-        status: verify.ok ? 'published' : 'failed',
+        status: reallyPublished ? 'published' : 'failed',
         message: verify.message,
         url: verify.url,
       };
@@ -78,7 +96,7 @@ export async function confirmRun(
   }
 
   if (!dryRun) {
-    // 把成功发布的回执写回源 md，让文章本身就是台账
+    // 只把「真正发表」的回执写回源 md；草稿型平台不写，避免虚假台账
     try {
       const { article } = parseArticle(run.articlePath);
       let changed = false;
@@ -98,7 +116,14 @@ export async function confirmRun(
     } catch {
       // 回写失败不影响发布结果
     }
-    updateRunStatus(runId, 'published');
+    // run 状态同样要诚实：只有真的发表了才标 published
+    const statuses = Object.values(results).map((r) => r.status);
+    if (statuses.includes('published')) {
+      updateRunStatus(runId, 'published');
+    } else if (statuses.includes('manual-required')) {
+      updateRunStatus(runId, 'awaiting_confirm', '草稿已就绪，需到平台后台人工发表');
+    }
+    // 全部失败/跳过时保持原状态，不谎报成功
   }
 
   return { ok: true, results };

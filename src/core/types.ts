@@ -137,6 +137,8 @@ export type TaskStatus =
   | 'publishing'
   | 'verifying'
   | 'published'
+  /** 草稿已存入平台，发表需人工完成；绝不可误标为 published */
+  | 'manual-required'
   | 'failed'
   | 'skipped';
 
@@ -146,6 +148,7 @@ export const LOCKED_STATUSES: TaskStatus[] = [
   'awaiting_confirm',
   'publishing',
   'published',
+  'manual-required',
 ];
 
 /** 数据库行：run */
