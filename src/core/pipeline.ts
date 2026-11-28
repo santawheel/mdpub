@@ -1,0 +1,174 @@
+import crypto from 'node:crypto';
+import type {
+  Article, PlatformId, PublishManifest, RenderedPayload, Asset,
+} from './types.js';
+import { articleHash } from './frontmatter.js';
+import { buildPayload } from './render.js';
+import { collectAssets } from '../assets/collect.js';
+import { resolveAssetUrls, needsPrerender, prerenderMath, prerenderMermaid } from '../assets/prerender.js';
+import { getAdapter } from '../adapters/index.js';
+import {
+  createRun, updateRunStatus, updateTask, getTask, putAsset, log,
+} from '../store/db.js';
+import { saveManifest } from './manifest.js';
+import { shortHash } from './hash.js';
+
+export interface RunOptions {
+  dryRun: boolean;
+  force: boolean;
+  platforms: PlatformId[];
+}
+
+export interface RunResult {
+  runId: string;
+  article: Article;
+  manifest: PublishManifest;
+  results: Partial<Record<PlatformId, { status: string; message: string; url?: string }>>;
+}
+
+/** 生成 runId：时间 + 文章哈希短码 + 随机后缀（避免同分钟内重复运行碰撞） */
+function makeRunId(hash: string): string {
+  const d = new Date();
+  const stamp = `${String(d.getFullYear()).slice(2)}${String(d.getMonth() + 1).padStart(2, '0')}${String(d.getDate()).padStart(2, '0')}_${String(d.getHours()).padStart(2, '0')}${String(d.getMinutes()).padStart(2, '0')}${String(d.getSeconds()).padStart(2, '0')}`;
+  const random = crypto.randomBytes(2).toString('hex');
+  return `run_${stamp}_${shortHash(hash, 4)}${random}`;
+}
+
+/** 主干：解析 → 素材 → 渲染 → 建草稿 → 落库 → manifest */
+export async function runPipeline(article: Article, options: RunOptions): Promise<RunResult> {
+  if (options.platforms.length === 0) {
+    throw new Error('未指定平台：至少选择一个平台');
+  }
+  const hash = articleHash(article);
+  const runId = makeRunId(hash);
+
+  createRun(runId, article.sourcePath, hash, options.platforms);
+  updateRunStatus(runId, 'rendering');
+  log(runId, null, 'info', `开始处理：${article.title}`);
+
+  // 1. 素材收集与缓存登记
+  const manifest = collectAssets(article);
+  for (const asset of manifest.assets) {
+    putAsset(asset.hash, asset.kind, asset.localPath, asset.originalRef, asset.mimeType, asset.size);
+  }
+  log(runId, null, 'info', `收集素材 ${manifest.assets.length} 项`);
+
+  // 2. 预渲染（公式/Mermaid → PNG 占位或真实图）
+  for (const asset of manifest.assets) {
+    if (asset.kind === 'math') {
+      const r = await prerenderMath(asset);
+      log(runId, null, 'info', r.message);
+    } else if (asset.kind === 'mermaid') {
+      const r = await prerenderMermaid(asset);
+      log(runId, null, 'info', r.message);
+    }
+  }
+
+  // 构建 originalRef → hash 映射，供 renderer 替换
+  const assetHashMap = new Map<string, string>();
+  for (const asset of manifest.assets) assetHashMap.set(asset.originalRef, asset.hash);
+
+  const publishManifest: PublishManifest = {
+    runId,
+    articlePath: article.sourcePath,
+    articleHash: hash,
+    createdAt: new Date().toISOString(),
+    platforms: options.platforms,
+    payloads: {},
+    assetUrls: {},
+    adapterVersions: {},
+  };
+
+  const results: RunResult['results'] = {};
+
+  for (const platform of options.platforms) {
+    const adapter = getAdapter(platform);
+    if (!adapter) {
+      updateTask(runId, platform, { status: 'skipped', error: '适配器尚未实现' });
+      results[platform] = { status: 'skipped', message: '适配器尚未实现' };
+      log(runId, platform, 'warn', '适配器尚未实现，已跳过');
+      continue;
+    }
+
+    const task = getTask(runId, platform);
+    if (task && ['drafted', 'awaiting_confirm', 'publishing', 'published'].includes(task.status) && !options.force) {
+      results[platform] = { status: task.status, message: '任务已锁定，跳过（加 --force 强制重跑）' };
+      continue;
+    }
+
+    try {
+      updateTask(runId, platform, {
+        status: 'rendering',
+        adapterVersion: adapter.version,
+      });
+
+      // 校验
+      const validation = adapter.validate(article);
+      if (validation.errors.length > 0) {
+        throw new Error(`校验失败：${validation.errors.join('; ')}`);
+      }
+      for (const w of validation.warnings) log(runId, platform, 'warn', w);
+
+      // 平台侧查重（dry-run 也做，但失败不影响）
+      const existing = await adapter.findExisting(article);
+      if (existing && !options.force) {
+        updateTask(runId, platform, {
+          status: 'skipped',
+          url: existing.url,
+          error: `平台侧已存在同名文章（${existing.matchedBy}），跳过`,
+        });
+        results[platform] = { status: 'skipped', message: '平台侧已存在同名文章', url: existing.url };
+        continue;
+      }
+
+      // 需要预渲染的素材（该平台不支持原生公式/Mermaid）
+      const platformAssets: Asset[] = manifest.assets.filter((a) =>
+        a.kind === 'image' || needsPrerender(a, adapter.capabilities),
+      );
+
+      // 素材上传（带跨 run URL 缓存）
+      const assetUrls = await resolveAssetUrls(platform, platformAssets, (assets) =>
+        adapter.uploadAssets(assets, article),
+      );
+      publishManifest.assetUrls[platform] = assetUrls;
+
+      // 渲染载荷
+      const payload = await Promise.resolve(buildPayload(
+        article,
+        platform,
+        adapter.capabilities,
+        assetUrls,
+        assetHashMap,
+        platformAssets.map((a) => a.hash),
+      )) as RenderedPayload;
+      publishManifest.payloads[platform] = payload;
+      publishManifest.adapterVersions[platform] = adapter.version;
+
+      // 建草稿
+      updateTask(runId, platform, { status: 'drafted', rendererVersion: payload.rendererVersion });
+      const draftRef = await adapter.createDraft(payload, assetUrls, options.dryRun);
+      updateTask(runId, platform, {
+        status: 'awaiting_confirm',
+        draftId: draftRef.id,
+        receipt: draftRef.note,
+      });
+      log(runId, platform, 'info', `草稿已创建：${draftRef.id}${draftRef.note ? ` (${draftRef.note})` : ''}`);
+
+      results[platform] = {
+        status: 'awaiting_confirm',
+        message: draftRef.note ?? '草稿已就绪，等待确认',
+      };
+    } catch (e) {
+      const err = (e as Error).message;
+      updateTask(runId, platform, { status: 'failed', error: err });
+      log(runId, platform, 'error', err);
+      results[platform] = { status: 'failed', message: err };
+    }
+  }
+
+  updateRunStatus(runId, 'awaiting_confirm');
+  const manifestPath = saveManifest(publishManifest);
+  log(runId, null, 'info', `manifest 已保存：${manifestPath}`);
+
+  return { runId, article, manifest: publishManifest, results };
+}

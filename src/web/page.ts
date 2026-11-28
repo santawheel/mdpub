@@ -1,0 +1,176 @@
+/** 本机 Web 单页 HTML（内联 CSS/JS，无外部依赖） */
+export function renderPage(): string {
+  return `<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>mdpub · 本机发布台</title>
+<style>
+:root{
+  --bg:#f5f6f8;--surface:#fff;--surface-2:#fafbfc;--surface-3:#f2f4f7;
+  --border:#e4e7ec;--border-2:#d7dce3;
+  --text:#1b1f27;--text-2:#56606f;--text-3:#8992a0;
+  --brand:#4f46e5;--brand-soft:#eef0ff;--brand-border:#c7c9f7;
+  --success:#067647;--success-soft:#ecfdf3;--success-border:#abefc6;
+  --warn:#b54708;--warn-soft:#fffaeb;--warn-border:#fedf89;
+  --danger:#d92d20;--danger-soft:#fef3f2;--danger-border:#fecdca;
+  --mono:ui-monospace,"JetBrains Mono",Menlo,Consolas,monospace;
+  --sans:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;
+  --r:10px;--shadow:0 1px 3px rgba(16,24,40,.06);
+}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font-family:var(--sans);font-size:14px;line-height:1.6}
+.topbar{height:56px;background:var(--surface);border-bottom:1px solid var(--border);display:flex;align-items:center;gap:12px;padding:0 24px;position:sticky;top:0;z-index:10}
+.logo{width:28px;height:28px;border-radius:8px;background:var(--brand);color:#fff;font:700 12px/28px var(--mono);text-align:center}
+.brand{font:600 15px var(--mono)}.sub{color:var(--text-3);font-size:12px;border-left:1px solid var(--border);padding-left:12px}
+.local{margin-left:auto;display:inline-flex;align-items:center;gap:6px;color:var(--success);background:var(--success-soft);border:1px solid var(--success-border);padding:3px 10px;border-radius:20px;font-size:11px;font-weight:600}
+.layout{display:grid;grid-template-columns:260px 1fr;gap:20px;max-width:1280px;margin:20px auto;padding:0 24px}
+.card{background:var(--surface);border:1px solid var(--border);border-radius:var(--r);box-shadow:var(--shadow)}
+.side{padding:16px}.side h3{margin:0 0 12px;font-size:11px;color:var(--text-3);letter-spacing:.6px;text-transform:uppercase}
+.article-item{display:block;width:100%;text-align:left;border:1px solid var(--border);background:var(--surface);border-radius:8px;padding:9px 11px;margin-bottom:8px;cursor:pointer;font-size:12.5px;transition:all .12s}
+.article-item:hover{border-color:var(--brand)}.article-item.active{border-color:var(--brand);background:var(--brand-soft);font-weight:600;color:var(--brand)}
+.article-item small{display:block;color:var(--text-3);font:10px var(--mono);margin-top:3px}
+.main{padding:20px;min-height:600px}.title-row{display:flex;align-items:center;gap:12px;margin-bottom:16px;flex-wrap:wrap}
+.title-row h2{margin:0;font-size:18px}.badge{font:11px var(--mono);padding:3px 8px;border-radius:6px;background:var(--surface-3);border:1px solid var(--border);color:var(--text-2)}
+.toolbar{display:flex;gap:8px;margin-bottom:16px;flex-wrap:wrap}
+button{font-family:inherit;cursor:pointer;font-size:12.5px;border-radius:7px;padding:8px 13px;border:1px solid var(--border-2);background:var(--surface);color:var(--text-2);font-weight:500}
+button:hover{border-color:var(--brand);color:var(--brand)}button:disabled{opacity:.5;cursor:not-allowed}
+button.primary{background:var(--brand);border-color:var(--brand);color:#fff}button.primary:hover{background:#4338ca;color:#fff}
+button.danger{background:var(--danger);border-color:var(--danger);color:#fff}button.danger:hover{background:#b42318;color:#fff}
+textarea{width:100%;min-height:340px;border:1px solid var(--border);border-radius:8px;padding:14px;font:12.5px/1.7 var(--mono);resize:vertical;background:var(--surface-2);color:var(--text)}
+.section{margin-top:20px}.section h3{margin:0 0 10px;font-size:12px;color:var(--text-2);font-weight:600}
+.platform-grid{display:grid;grid-template-columns:repeat(5,1fr);gap:10px}
+.pcard{border:1px solid var(--border);border-radius:8px;padding:10px 12px;background:var(--surface-2)}
+.pcard .name{font-size:12.5px;font-weight:600;margin-bottom:6px}
+.pcard .st{font-size:11px;display:inline-flex;align-items:center;gap:5px;color:var(--text-3)}
+.dot{width:7px;height:7px;border-radius:50%;background:currentColor;display:inline-block}
+.st.ok{color:var(--success)}.st.warn{color:var(--warn)}.st.off{color:var(--text-3)}
+.pcard .cap{font:10px var(--mono);color:var(--text-3);margin-top:6px}
+.event-log{margin-top:16px;max-height:180px;overflow:auto;background:var(--surface-2);border:1px solid var(--border);border-radius:8px;padding:10px 12px;font:11px/1.8 var(--mono);color:var(--text-2)}
+.event-log div{border-bottom:1px dashed var(--border);padding:2px 0}.event-log div:last-child{border:0}
+.status-tag{display:inline-block;padding:2px 8px;border-radius:5px;font:10px var(--mono)}
+.status-tag.ok{background:var(--success-soft);color:var(--success)}.status-tag.warn{background:var(--warn-soft);color:var(--warn)}.status-tag.fail{background:var(--danger-soft);color:var(--danger)}
+.report{margin-top:16px}.report table{width:100%;border-collapse:collapse;font-size:12px}.report th,.report td{border:1px solid var(--border);padding:7px 10px;text-align:left}.report th{background:var(--surface-3);color:var(--text-2);font-weight:600}
+.toast{position:fixed;top:70px;left:50%;transform:translateX(-50%) translateY(-10px);background:#1b1f27;color:#fff;border-radius:8px;padding:9px 16px;font-size:12.5px;z-index:50;opacity:0;pointer-events:none;transition:all .2s}.toast.show{opacity:1;transform:translateX(-50%) translateY(0)}
+@media(max-width:900px){.layout{grid-template-columns:1fr}.platform-grid{grid-template-columns:repeat(2,1fr)}}
+</style>
+</head>
+<body>
+<div class="topbar">
+  <div class="logo">md</div><span class="brand">mdpub</span><span class="sub">本机发布台</span>
+  <span class="local">● 仅本机 · 127.0.0.1 · 无云端</span>
+</div>
+<div class="layout">
+  <aside class="card side">
+    <h3>文章</h3>
+    <div id="articles">加载中…</div>
+    <h3 style="margin-top:20px">平台</h3>
+    <div id="platforms"></div>
+  </aside>
+  <main class="card main">
+    <div class="title-row">
+      <h2 id="doc-title">选择一篇文章</h2>
+      <span class="badge" id="doc-badge"></span>
+    </div>
+    <div class="toolbar">
+      <button id="btn-new">新建文章</button>
+      <button id="btn-save">保存</button>
+      <button id="btn-validate">校验</button>
+      <button class="primary" id="btn-draft">生成草稿</button>
+      <button class="danger" id="btn-publish" disabled>确认发布</button>
+      <label style="display:inline-flex;align-items:center;gap:5px;font:11px var(--mono);color:var(--text-2);margin-left:6px;cursor:pointer" title="勾选后才会真正调用平台接口；默认全程演练，不改动任何平台状态">
+        <input type="checkbox" id="chk-live"> 真实模式
+      </label>
+    </div>
+    <textarea id="editor" placeholder="选择左侧文章，或点「新建文章」开始写 Markdown…"></textarea>
+    <div class="section">
+      <h3>平台状态</h3>
+      <div class="platform-grid" id="platform-grid"></div>
+    </div>
+    <div class="section" id="validation-section" style="display:none">
+      <h3>校验结果</h3><div class="report" id="validation-report"></div>
+    </div>
+    <div class="section" id="result-section" style="display:none">
+      <h3>运行结果</h3><div class="report" id="result-report"></div>
+    </div>
+    <div class="event-log" id="log"><div>就绪 · 所有操作仅在本机执行</div></div>
+  </main>
+</div>
+<div class="toast" id="toast"></div>
+<script>
+(function(){
+  var $=function(s){return document.querySelector(s)};
+  var state={articles:[],current:null,platforms:[],runId:null,results:{},selected:[]};
+  var ALL=['cnblogs','juejin','csdn','zhihu','wechat'];
+  var NAMES={cnblogs:'博客园',juejin:'稀土掘金',csdn:'CSDN',zhihu:'知乎',wechat:'公众号'};
+
+  function log(msg){var el=$('#log');el.insertAdjacentHTML('afterbegin','<div>'+new Date().toLocaleTimeString()+' · '+msg+'</div>');}
+  function toast(msg){var t=$('#toast');t.textContent=msg;t.classList.add('show');setTimeout(function(){t.classList.remove('show')},2500);}
+  async function api(path,opts){opts=opts||{};if(opts.body){opts.body=JSON.stringify(opts.body);opts.headers={'Content-Type':'application/json'};}
+    var r=await fetch(path,opts);return r.json();}
+
+  async function loadArticles(){var r=await api('/api/articles');state.articles=r.data||[];
+    $('#articles').innerHTML=state.articles.map(function(a){return '<button class="article-item" data-name="'+a.name+'">'+a.name+'<small>'+new Date(a.modifiedAt).toLocaleDateString()+'</small></button>'}).join('')||'<div style="color:var(--text-3);font-size:12px">暂无文章</div>';
+    document.querySelectorAll('.article-item').forEach(function(b){b.onclick=function(){selectArticle(b.dataset.name)};});}
+
+  async function loadPlatforms(){var r=await api('/api/platforms');state.platforms=r.data||[];
+    $('#platforms').innerHTML=state.platforms.map(function(p){var icon=p.hasCredential?'●':'○';var color=p.hasCredential?'var(--success)':'var(--text-3)';
+      return '<div style="font-size:12px;padding:4px 0;color:'+color+'">'+icon+' '+NAMES[p.id]+(p.implemented?'':' <span style="color:var(--text-3);font-size:10px">未实现</span>')+'</div>'}).join('');
+    renderPlatformGrid();}
+
+  function renderPlatformGrid(){var implemented=state.platforms.filter(function(p){return p.implemented});
+    $('#platform-grid').innerHTML=implemented.map(function(p){var st=state.results[p.id];var cls=!st?'off':(st.status==='failed'?'warn':'ok');var label=!st?'待处理':st.status;
+      return '<div class="pcard"><div class="name">'+NAMES[p.id]+'</div><span class="st '+cls+'"><span class="dot"></span>'+label+'</span><div class="cap">v'+(p.version||'?')+'</div></div>'}).join('');}
+
+  async function selectArticle(name){var r=await api('/api/article?name='+encodeURIComponent(name));if(!r.ok){toast(r.error);return;}
+    state.current=name;$('#editor').value=r.data.content;$('#doc-title').textContent=name;
+    $('#doc-badge').textContent=Math.round(r.data.content.length/1024*10)/10+' KB';
+    document.querySelectorAll('.article-item').forEach(function(b){b.classList.toggle('active',b.dataset.name===name)});
+    log('已载入 '+name);}
+
+  async function validate(){if(!state.current){toast('请先选择文章');return;}
+    var r=await api('/api/validate',{method:'POST',body:{name:state.current,platforms:ALL}});if(!r.ok){toast(r.error);return;}
+    var d=r.data;var html='<p><b>'+d.title+'</b> · '+d.tags.join(' / ')+'</p>';
+    for(var w of d.warnings)html+='<p style="color:var(--warn)">⚠ '+w+'</p>';
+    html+='<table><tr><th>平台</th><th>结果</th></tr>';
+    for(var p of ALL){var v=d.validations[p];if(!v)continue;var ok=v.errors.length===0;
+      html+='<tr><td>'+NAMES[p]+'</td><td>'+(ok?'<span class="status-tag ok">通过</span>':'<span class="status-tag fail">'+v.errors.join(';')+'</span>')+'</td></tr>';}
+    html+='</table>';$('#validation-report').innerHTML=html;$('#validation-section').style.display='block';log('校验完成');}
+
+  async function run(dryRun){if(!state.current){toast('请先选择文章');return;}
+    $('#btn-draft').disabled=true;log('开始处理（'+(dryRun?'dry-run':'真实')+'）…');
+    var r=await api('/api/run',{method:'POST',body:{name:state.current,platforms:ALL,dryRun:dryRun}});$('#btn-draft').disabled=false;
+    if(!r.ok){toast(r.error);log('失败：'+r.error);return;}
+    var d=r.data;state.runId=d.runId;state.results=d.results;renderPlatformGrid();
+    var html='<p>运行 ID：<code>'+d.runId+'</code></p><table><tr><th>平台</th><th>状态</th><th>说明</th></tr>';
+    for(var p of Object.keys(d.results)){var x=d.results[p];var cls=x.status==='failed'?'fail':(x.status==='skipped'?'warn':'ok');
+      html+='<tr><td>'+NAMES[p]+'</td><td><span class="status-tag '+cls+'">'+x.status+'</span></td><td>'+(x.message||'')+'</td></tr>';}
+    html+='</table>';$('#result-report').innerHTML=html;$('#result-section').style.display='block';
+    $('#btn-publish').disabled=dryRun;log('草稿已生成：'+d.runId);toast(dryRun?'dry-run 完成，检查预览后可发布':'草稿已就绪');}
+
+  async function confirm(){if(!state.runId){toast('请先生成草稿');return;}
+    var live=$('#chk-live')&&$('#chk-live').checked;
+    var msg=live?'【真实发表】将调用平台接口发表草稿，公众号自动跳过。确认继续？':'演练确认：不会改动任何平台状态。确认继续？';
+    if(!window.confirm(msg))return;
+    $('#btn-publish').disabled=true;
+    var r=await api('/api/confirm',{method:'POST',body:{runId:state.runId,platforms:ALL,dryRun:!live}});
+    if(!r.ok){toast(r.error);$('#btn-publish').disabled=false;return;}
+    var d=r.data;var html='<table><tr><th>平台</th><th>状态</th><th>说明</th></tr>';
+    for(var p of Object.keys(d)){var x=d[p];html+='<tr><td>'+NAMES[p]+'</td><td>'+x.status+'</td><td>'+(x.message||'')+'</td></tr>';}
+    html+='</table>';$('#result-report').innerHTML=html;
+    log(live?'真实发表流程完成':'确认演练完成（状态未改动）');toast(live?'发表流程完成':'演练完成（未真实发表）');}
+
+  $('#btn-new').onclick=function(){var name='new-'+Date.now()+'.md';var content='---\\ntitle: 新文章\\ntags: []\\n---\\n\\n开始写作…\\n';
+    api('/api/article',{method:'POST',body:{name:name,content:content}}).then(function(){loadArticles();selectArticle(name);log('已新建 '+name)});};
+  $('#btn-save').onclick=function(){if(!state.current){toast('请先选择文章');return;}
+    api('/api/article',{method:'POST',body:{name:state.current,content:$('#editor').value}}).then(function(r){if(r.ok){toast('已保存');log('已保存 '+state.current)}});};
+  $('#btn-validate').onclick=validate;
+  $('#btn-draft').onclick=function(){run(!($('#chk-live')&&$('#chk-live').checked))};
+  $('#btn-publish').onclick=confirm;
+
+  loadArticles();loadPlatforms();
+})();
+</script>
+</body>
+</html>`;
+}

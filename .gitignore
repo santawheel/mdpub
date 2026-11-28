@@ -1,0 +1,12 @@
+node_modules/
+dist/
+.pnpm-store/
+.data/
+*.db
+*.db-shm
+*.db-wal
+**/credentials.enc.json
+**/*.local.json
+.DS_Store
+coverage/
+*.log

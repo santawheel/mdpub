@@ -1,0 +1,123 @@
+# mdpub
+
+一次写作，五处分发：把一份 Markdown 发布到博客园、稀土掘金、CSDN、知乎、微信公众号。
+
+> 当前进度：v0.1.0 —— 主干链路 + 博客园适配器已跑通，并已完成**三轮功能测试**（28 项端到端复测 + 12 项回归测试全部通过）。其余四家适配器待实现。
+
+## 形态
+
+- **本机 Web 单页（默认入口）**：`mdpub web`，只绑 127.0.0.1，按需启动，闲置 10 分钟自动退出
+- **MCP 快捷通道**：`mdpub mcp`，在 WorkBuddy 对话里说一句话触发，直接调 core，不依赖 Web 服务
+- **CLI 排错入口**：`validate` / `doctor` / `run` / `confirm` / `status` / `sync` / `login`
+
+三个入口共用同一套 core 与 SQLite，MCP 和 CLI 不依赖 Web 服务是否运行。
+
+## 安全红线
+
+1. 只操作你自己的账号，不做互动自动化。
+2. 同一篇文章在同一平台只发一次（本地状态锁 + 平台侧查重）。
+3. 发布前必须有一次人工确认；不提供全自动直发。
+4. **`run` 与 `confirm` 默认都是 dry-run 演练**，只有显式 `--live` / `dryRun:false` 才会调用平台真实接口。
+5. 公众号最后一步永远由你在后台人工点击；工具只送草稿，confirm 自动跳过。
+6. 凭据经 AES-256-GCM 加密后仅存本机 `~/.mdpub/credentials.enc.json`，不进 git、不经过第三方服务器。
+
+## 快速开始
+
+```bash
+cd /Users/workspace/ai_workspace/mdpub
+pnpm build
+
+# 默认入口：本机 Web 发布台
+node dist/cli/index.js web          # 或 node dist/web/index.js
+
+# 或 CLI（默认演练，不碰网络）
+node dist/cli/index.js platforms
+node dist/cli/index.js validate demo.md -p cnblogs
+node dist/cli/index.js run demo.md -p cnblogs          # dry-run 演练
+node dist/cli/index.js confirm <runId>                 # 演练确认
+node dist/cli/index.js status <runId>
+node dist/cli/index.js doctor
+
+# 首次配置凭据（可重复 --set）
+node dist/cli/index.js login cnblogs --set blogName=我的博客 --set username=xxx --set token=xxx
+
+# 真正发布：显式 --live（需已配置有效凭据）
+node dist/cli/index.js run demo.md -p cnblogs --live
+node dist/cli/index.js confirm <runId> --live
+```
+
+Web 发布台默认全程演练；勾选工具栏「真实模式」后，生成草稿与确认发布才会调用平台接口，且确认前仍有 `window.confirm` 二次拦截。
+
+> 依赖已随工程提供 `node_modules`。本环境一次性安装全部包会触发 I/O 限制，如需重装请分批 `pnpm add`；`better-sqlite3` 原生绑定需 `npx node-gyp rebuild`。
+
+## 命令面
+
+| 命令 | 作用 |
+| --- | --- |
+| `validate <file> -p all` | 校验 frontmatter 与各平台字段约束 |
+| `doctor` | 检查适配器版本与登录态 |
+| `login <platform> --set k=v` | 查看 / 写入本地加密凭据 |
+| `run <file> [-p ...] [--live]` | 解析 → 渲染 → 素材 → 建草稿（默认演练） |
+| `confirm <runId> [--live]` | 第二阶段发表（默认演练，公众号跳过） |
+| `status <runId>` | 查看各平台状态、草稿 ID、URL、错误 |
+| `sync <runId>` | 把已发布回执写回文章 frontmatter |
+| `mcp` | 启动 stdio JSON-RPC MCP Server |
+| `web -p 4317` | 启动本机 Web 单页 |
+
+MCP 暴露 5 个工具：`mdpub_validate / mdpub_doctor / mdpub_run / mdpub_confirm / mdpub_status`。
+
+## 写作格式
+
+在 `articles/` 下写 Markdown，只需写标题和正文，摘要/标签/封面可推断：
+
+```yaml
+---
+title: 用 Markdown 打通五个发布平台
+tags: [Python, 自动化, Markdown]
+cover: ./assets/cover.png
+platforms:
+  cnblogs: { category: Markdown, author: 邓晓红 }
+---
+```
+
+图片用相对路径引用（`![图](./assets/arch.png)`）。工具会：
+
+- 按内容哈希登记素材，公式与 Mermaid 按「类型 + 源码」语义哈希（避免占位图内容相同被合并）
+- LaTeX / Mermaid 预渲染为 PNG 占位，并在 HTML 与原生 Markdown 两种渲染目标中替换成对应图床 URL
+- 同一素材按平台分别上传到各自图床，URL 跨 run 缓存
+- 封面推断会校验图片真实存在；缺失则不设封面并给出警告
+
+发布成功后 `confirm --live` 会把 `published: { 平台: { id, url, at } }` 写回 frontmatter，让 md 本身就是台账。
+
+## 目录结构
+
+```
+src/
+  core/          解析校验、渲染、状态机、manifest、调度、confirm
+  adapters/      平台适配器（目前 cnblogs，其余待实现）
+  assets/        素材清单、语义键、预渲染、URL 缓存
+  auth/          凭据加密
+  store/         SQLite 状态存储
+  cli/           CLI 排错入口
+  mcp/           MCP Server
+  web/           本机 Web 单页
+articles/        你的文章
+tests/smoke/     冒烟 + 三轮功能测试回归用例
+```
+
+## 验证
+
+```bash
+pnpm typecheck       # 类型检查
+pnpm test            # vitest：12 项（4 冒烟 + 8 回归）
+pnpm build           # tsup 打包
+```
+
+三轮功能测试覆盖：CLI 命令面与校验边界、dry-run 主干与 manifest、Web 全部 API 与异常入参、MCP 协议、三入口一致性、渲染层素材替换、凭据加密往返。修复项已固化为 `tests/smoke/regression.test.ts`。
+
+## 已知限制
+
+- 只有博客园是真适配器；掘金 / CSDN / 知乎 / 公众号会被 pipeline 标为「未实现」跳过。
+- LaTeX 与 Mermaid 目前生成 1×1 占位 PNG，尚未接真实 KaTeX CLI / mermaid-cli。
+- 真实发布需要先 `login` 配置有效凭据；演练模式无需任何凭据、不发网络请求。
+- 状态机迁移表已定义，pipeline 尚未强制校验每一次迁移。

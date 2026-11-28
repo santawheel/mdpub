@@ -1,0 +1,173 @@
+import { unified } from 'unified';
+import remarkParse from 'remark-parse';
+import remarkGfm from 'remark-gfm';
+import remarkRehype from 'remark-rehype';
+import rehypeRaw from 'rehype-raw';
+import rehypeStringify from 'rehype-stringify';
+import { visit } from 'unist-util-visit';
+import type { Root, Image, Link, Code, Text } from 'mdast';
+import type { Article, PlatformId, RenderedPayload, PlatformOverrides } from './types.js';
+import { assetRef, normalizeSource } from '../assets/keys.js';
+
+export const RENDERER_VERSION = '1.1.0';
+
+/** 合并通用元数据与平台覆盖项 */
+export function mergeOverrides(article: Article, platform: PlatformId): PlatformOverrides {
+  const base: PlatformOverrides = {
+    category: undefined,
+    tags: article.tags,
+    author: article.author,
+    cover: article.cover,
+  };
+  const override = article.platforms[platform] ?? {};
+  return { ...base, ...override };
+}
+
+const MATH_RE = /\$\$([\s\S]+?)\$\$|\$([^$\n]+?)\$/g;
+
+/**
+ * 渲染为 HTML（知乎/公众号/博客园）。
+ * - 本地图片替换为平台图床 URL
+ * - Mermaid 代码块替换为预渲染 PNG
+ * - LaTeX 公式替换为预渲染 PNG（AST 层，避免 HTML 转义导致键不匹配）
+ * - 脚注由 remark-gfm 生成文末参考资料区
+ * - 公众号外链移到「阅读原文」，正文保留文字
+ */
+export async function renderHtml(
+  article: Article,
+  platform: PlatformId,
+  assetUrls: Record<string, string>,
+  assetHashMap: Map<string, string>,
+  moveLinksOutside: boolean,
+): Promise<string> {
+  const processor = unified()
+    .use(remarkParse)
+    .use(remarkGfm)
+    .use(() => (tree: Root) => {
+      visit(tree, 'image', (node: Image) => {
+        if (/^https?:\/\//.test(node.url)) return;
+        const hash = assetHashMap.get(node.url);
+        if (hash && assetUrls[hash]) node.url = assetUrls[hash];
+      });
+
+      if (moveLinksOutside) {
+        visit(tree, 'link', (node: Link) => {
+          const children = node.children.map((c: { type: string; value?: string }) => c.value ?? '').join('');
+          node.url = '#';
+          node.children = [{ type: 'text', value: children } as Text];
+        });
+      }
+
+      visit(tree, 'code', (node: Code) => {
+        if (node.lang?.toLowerCase() !== 'mermaid') return;
+        const hash = assetHashMap.get(assetRef('mermaid', normalizeSource(node.value)));
+        if (hash && assetUrls[hash]) {
+          const img: Image = { type: 'image', url: assetUrls[hash], alt: 'Mermaid 图' };
+          Object.assign(node, img, { type: 'image' });
+        }
+      });
+
+      // LaTeX：把 text 节点中的公式拆成 text + image 序列
+      visit(tree, 'text', (node: Text, index, parent) => {
+        if (!parent || index === undefined || !node.value.includes('$')) return;
+        const value = node.value;
+        const parts: Array<Text | Image> = [];
+        const re = new RegExp(MATH_RE.source, 'g');
+        let last = 0;
+        let m: RegExpExecArray | null;
+        while ((m = re.exec(value)) !== null) {
+          if (m.index > last) parts.push({ type: 'text', value: value.slice(last, m.index) } as Text);
+          const latex = normalizeSource(m[1] ?? m[2] ?? '');
+          const hash = assetHashMap.get(assetRef('math', latex));
+          if (hash && assetUrls[hash]) {
+            parts.push({ type: 'image', url: assetUrls[hash], alt: '公式' } as Image);
+          } else {
+            parts.push({ type: 'text', value: m[0] } as Text);
+          }
+          last = re.lastIndex;
+        }
+        if (parts.length === 0) return;
+        if (last < value.length) parts.push({ type: 'text', value: value.slice(last) } as Text);
+        const siblings = parent.children as unknown as Array<Text | Image>;
+        siblings.splice(index, 1, ...parts);
+        return index + parts.length;
+      });
+    })
+    .use(remarkRehype, { allowDangerousHtml: true })
+    .use(rehypeRaw)
+    .use(rehypeStringify, { allowDangerousHtml: true });
+
+  const file = await processor.process(article.body);
+  return String(file);
+}
+
+/** 渲染为原生 Markdown（掘金/CSDN），替换素材 URL */
+export function renderMarkdown(
+  article: Article,
+  assetUrls: Record<string, string>,
+  assetHashMap: Map<string, string>,
+): string {
+  let body = article.body;
+
+  // 本地图片
+  body = body.replace(/!\[([^\]]*)\]\(([^)]+)\)/g, (match, alt: string, ref: string) => {
+    if (/^https?:\/\//.test(ref)) return match;
+    const hash = assetHashMap.get(ref);
+    if (hash && assetUrls[hash]) return `![${alt}](${assetUrls[hash]})`;
+    return match;
+  });
+
+  // Mermaid 代码块
+  body = body.replace(/```mermaid\s*\n([\s\S]*?)```/g, (match, code: string) => {
+    const hash = assetHashMap.get(assetRef('mermaid', normalizeSource(code)));
+    if (hash && assetUrls[hash]) return `![Mermaid 图](${assetUrls[hash]})`;
+    return match;
+  });
+
+  // LaTeX 公式
+  body = body.replace(MATH_RE, (match, block: string | undefined, inline: string | undefined) => {
+    const latex = normalizeSource(block ?? inline ?? '');
+    const hash = assetHashMap.get(assetRef('math', latex));
+    if (hash && assetUrls[hash]) return `![公式](${assetUrls[hash]})`;
+    return match;
+  });
+
+  return body;
+}
+
+/** 构造渲染载荷 */
+export function buildPayload(
+  article: Article,
+  platform: PlatformId,
+  capabilities: { markdown: boolean; externalLinkOutsideBody: boolean },
+  assetUrls: Record<string, string>,
+  assetHashMap: Map<string, string>,
+  assetHashes: string[],
+): Promise<RenderedPayload> | RenderedPayload {
+  const overrides = mergeOverrides(article, platform);
+  const title = typeof overrides.title === 'string' ? overrides.title : article.title;
+  const summary = typeof overrides.summary === 'string' ? overrides.summary : article.summary;
+  const tags = Array.isArray(overrides.tags) ? overrides.tags as string[] : article.tags;
+
+  const common = {
+    platform,
+    title,
+    summary,
+    tags,
+    overrides,
+    assetHashes,
+    rendererVersion: RENDERER_VERSION,
+  };
+
+  if (capabilities.markdown) {
+    return { ...common, body: renderMarkdown(article, assetUrls, assetHashMap) };
+  }
+
+  return renderHtml(
+    article,
+    platform,
+    assetUrls,
+    assetHashMap,
+    capabilities.externalLinkOutsideBody,
+  ).then((body) => ({ ...common, body }));
+}

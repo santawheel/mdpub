@@ -1,0 +1,260 @@
+import Database from 'better-sqlite3';
+import fs from 'node:fs';
+import path from 'node:path';
+import { DB_PATH, DATA_DIR } from '../core/paths.js';
+import type { RunRecord, TaskRecord, TaskStatus, PlatformId } from '../core/types.js';
+
+let db: Database.Database | null = null;
+
+export function getDb(): Database.Database {
+  if (db) return db;
+  fs.mkdirSync(DATA_DIR, { recursive: true });
+  db = new Database(DB_PATH);
+  db.pragma('journal_mode = WAL');
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS runs (
+      id TEXT PRIMARY KEY,
+      article_path TEXT NOT NULL,
+      article_hash TEXT NOT NULL,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL,
+      status TEXT NOT NULL,
+      note TEXT
+    );
+
+    CREATE TABLE IF NOT EXISTS tasks (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      run_id TEXT NOT NULL,
+      platform TEXT NOT NULL,
+      status TEXT NOT NULL,
+      draft_id TEXT,
+      post_id TEXT,
+      url TEXT,
+      error TEXT,
+      receipt TEXT,
+      adapter_version TEXT,
+      renderer_version TEXT,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL,
+      UNIQUE(run_id, platform)
+    );
+
+    CREATE TABLE IF NOT EXISTS assets (
+      hash TEXT PRIMARY KEY,
+      kind TEXT NOT NULL,
+      local_path TEXT NOT NULL,
+      original_ref TEXT NOT NULL,
+      mime_type TEXT NOT NULL,
+      size INTEGER NOT NULL,
+      created_at TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS logs (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      run_id TEXT,
+      platform TEXT,
+      level TEXT NOT NULL,
+      message TEXT NOT NULL,
+      created_at TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS trust_baseline (
+      fingerprint TEXT PRIMARY KEY,
+      adapter_versions TEXT NOT NULL,
+      last_verified_at TEXT NOT NULL,
+      result TEXT NOT NULL
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_tasks_run ON tasks(run_id);
+    CREATE INDEX IF NOT EXISTS idx_logs_run ON logs(run_id);
+  `);
+  return db;
+}
+
+const now = () => new Date().toISOString();
+
+/** 创建 run 及其平台任务 */
+export function createRun(
+  runId: string,
+  articlePath: string,
+  articleHash: string,
+  platforms: PlatformId[],
+): void {
+  const database = getDb();
+  const ts = now();
+  const insertRun = database.prepare(`
+    INSERT INTO runs (id, article_path, article_hash, created_at, updated_at, status)
+    VALUES (?, ?, ?, ?, ?, 'planned')
+  `);
+  const insertTask = database.prepare(`
+    INSERT INTO tasks (run_id, platform, status, created_at, updated_at)
+    VALUES (?, ?, 'planned', ?, ?)
+  `);
+  database.transaction(() => {
+    insertRun.run(runId, articlePath, articleHash, ts, ts);
+    for (const p of platforms) insertTask.run(runId, p, ts, ts);
+  })();
+}
+
+export function getRun(runId: string): RunRecord | undefined {
+  const row = getDb().prepare('SELECT * FROM runs WHERE id = ?').get(runId) as Record<string, unknown> | undefined;
+  if (!row) return undefined;
+  return {
+    id: row.id as string,
+    articlePath: row.article_path as string,
+    articleHash: row.article_hash as string,
+    createdAt: row.created_at as string,
+    updatedAt: row.updated_at as string,
+    status: row.status as string,
+    note: row.note as string | undefined,
+  };
+}
+
+export function updateRunStatus(runId: string, status: string, note?: string): void {
+  getDb().prepare('UPDATE runs SET status = ?, note = ?, updated_at = ? WHERE id = ?')
+    .run(status, note ?? null, now(), runId);
+}
+
+function rowToTask(row: Record<string, unknown>): TaskRecord {
+  return {
+    id: row.id as number,
+    runId: row.run_id as string,
+    platform: row.platform as PlatformId,
+    status: row.status as TaskStatus,
+    draftId: row.draft_id as string | undefined,
+    postId: row.post_id as string | undefined,
+    url: row.url as string | undefined,
+    error: row.error as string | undefined,
+    receipt: row.receipt as string | undefined,
+    adapterVersion: row.adapter_version as string | undefined,
+    rendererVersion: row.renderer_version as string | undefined,
+    createdAt: row.created_at as string,
+    updatedAt: row.updated_at as string,
+  };
+}
+
+export function getTasks(runId: string): TaskRecord[] {
+  const rows = getDb().prepare('SELECT * FROM tasks WHERE run_id = ? ORDER BY id').all(runId) as Record<string, unknown>[];
+  return rows.map(rowToTask);
+}
+
+export function getTask(runId: string, platform: PlatformId): TaskRecord | undefined {
+  const row = getDb().prepare('SELECT * FROM tasks WHERE run_id = ? AND platform = ?')
+    .get(runId, platform) as Record<string, unknown> | undefined;
+  return row ? rowToTask(row) : undefined;
+}
+
+export interface TaskUpdate {
+  status?: TaskStatus;
+  draftId?: string;
+  postId?: string;
+  url?: string;
+  error?: string;
+  receipt?: string;
+  adapterVersion?: string;
+  rendererVersion?: string;
+}
+
+export function updateTask(runId: string, platform: PlatformId, update: TaskUpdate): void {
+  const fields: string[] = [];
+  const values: unknown[] = [];
+  const map: Record<keyof TaskUpdate, string> = {
+    status: 'status',
+    draftId: 'draft_id',
+    postId: 'post_id',
+    url: 'url',
+    error: 'error',
+    receipt: 'receipt',
+    adapterVersion: 'adapter_version',
+    rendererVersion: 'renderer_version',
+  };
+  for (const [key, column] of Object.entries(map)) {
+    const value = update[key as keyof TaskUpdate];
+    if (value !== undefined) {
+      fields.push(`${column} = ?`);
+      values.push(value);
+    }
+  }
+  if (fields.length === 0) return;
+  fields.push('updated_at = ?');
+  values.push(now(), runId, platform);
+  getDb().prepare(`UPDATE tasks SET ${fields.join(', ')} WHERE run_id = ? AND platform = ?`).run(...values);
+}
+
+/** 资产缓存：命中返回本地路径 */
+export function getAsset(hash: string): { local_path: string } | undefined {
+  return getDb().prepare('SELECT local_path FROM assets WHERE hash = ?').get(hash) as { local_path: string } | undefined;
+}
+
+export function putAsset(
+  hash: string,
+  kind: string,
+  localPath: string,
+  originalRef: string,
+  mimeType: string,
+  size: number,
+): void {
+  getDb().prepare(`
+    INSERT OR IGNORE INTO assets (hash, kind, local_path, original_ref, mime_type, size, created_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?)
+  `).run(hash, kind, localPath, originalRef, mimeType, size, now());
+}
+
+export function log(runId: string | null, platform: string | null, level: string, message: string): void {
+  getDb().prepare(`
+    INSERT INTO logs (run_id, platform, level, message, created_at) VALUES (?, ?, ?, ?, ?)
+  `).run(runId, platform, level, message, now());
+}
+
+/** 信任基线：读取已核对的适配器版本 */
+export function getTrustBaseline(fingerprint: string): string[] | null {
+  const row = getDb().prepare('SELECT adapter_versions FROM trust_baseline WHERE fingerprint = ?')
+    .get(fingerprint) as { adapter_versions: string } | undefined;
+  return row ? JSON.parse(row.adapter_versions) : null;
+}
+
+export function setTrustBaseline(fingerprint: string, adapterVersions: string[], result: string): void {
+  getDb().prepare(`
+    INSERT INTO trust_baseline (fingerprint, adapter_versions, last_verified_at, result)
+    VALUES (?, ?, ?, ?)
+    ON CONFLICT(fingerprint) DO UPDATE SET
+      adapter_versions = excluded.adapter_versions,
+      last_verified_at = excluded.last_verified_at,
+      result = excluded.result
+  `).run(fingerprint, JSON.stringify(adapterVersions), now(), result);
+}
+
+/** 素材 URL 缓存（跨 run 复用）：用 assets 表的 original_ref 存 JSON 映射不可靠，单独建表 */
+export function ensureAssetUrlsTable(): void {
+  getDb().exec(`
+    CREATE TABLE IF NOT EXISTS asset_urls (
+      platform TEXT NOT NULL,
+      hash TEXT NOT NULL,
+      url TEXT NOT NULL,
+      created_at TEXT NOT NULL,
+      PRIMARY KEY (platform, hash)
+    );
+  `);
+}
+
+export function getAssetUrl(platform: PlatformId, hash: string): string | null {
+  ensureAssetUrlsTable();
+  const row = getDb().prepare('SELECT url FROM asset_urls WHERE platform = ? AND hash = ?')
+    .get(platform, hash) as { url: string } | undefined;
+  return row?.url ?? null;
+}
+
+export function putAssetUrl(platform: PlatformId, hash: string, url: string): void {
+  ensureAssetUrlsTable();
+  getDb().prepare(`
+    INSERT INTO asset_urls (platform, hash, url, created_at) VALUES (?, ?, ?, ?)
+    ON CONFLICT(platform, hash) DO UPDATE SET url = excluded.url
+  `).run(platform, hash, url, now());
+}
+
+export function closeDb(): void {
+  if (db) {
+    db.close();
+    db = null;
+  }
+}
