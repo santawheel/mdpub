@@ -8,6 +8,7 @@ import { parseArticle } from '../core/frontmatter.js';
 import { resolveArticlePath } from '../core/paths.js';
 import { runPipeline } from '../core/pipeline.js';
 import { confirmRun } from '../core/confirm.js';
+import { loadManifest, manifestToViewModel } from '../core/manifest.js';
 import { getAdapter, implementedPlatforms } from '../adapters/index.js';
 import { getRun, getTasks } from '../store/db.js';
 import { ALL_PLATFORMS, type PlatformId } from '../core/types.js';
@@ -56,6 +57,15 @@ export const MCP_TOOLS: ToolDefinition[] = [
         platforms: { type: 'array', items: { type: 'string' }, description: '平台列表，默认 all' },
         dryRun: { type: 'boolean', default: true },
       },
+      required: ['runId'],
+    },
+  },
+  {
+    name: 'mdpub_preview',
+    description: '查看某次运行的确认单：每个平台将发表的标题/摘要/正文快照',
+    inputSchema: {
+      type: 'object',
+      properties: { runId: { type: 'string' } },
       required: ['runId'],
     },
   },
@@ -110,6 +120,12 @@ export async function callTool(name: string, args: Record<string, unknown>): Pro
     case 'mdpub_confirm': {
       if (!args.runId || typeof args.runId !== 'string') return { error: '缺少 runId 参数' };
       return confirmRun(args.runId, normalizePlatforms(args.platforms), args.dryRun !== false);
+    }
+    case 'mdpub_preview': {
+      if (!args.runId || typeof args.runId !== 'string') return { error: '缺少 runId 参数' };
+      const manifest = loadManifest(args.runId);
+      if (!manifest) return { error: '该运行的 manifest 不存在' };
+      return manifestToViewModel(manifest);
     }
     case 'mdpub_status': {
       const runId = args.runId as string;

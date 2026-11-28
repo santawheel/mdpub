@@ -5,6 +5,7 @@ import { parseArticle, articleHash } from '../core/frontmatter.js';
 import { resolveArticlePath, ARTICLES_DIR, PROJECT_ROOT } from '../core/paths.js';
 import { runPipeline } from '../core/pipeline.js';
 import { confirmRun } from '../core/confirm.js';
+import { loadManifest, manifestToViewModel } from '../core/manifest.js';
 import { getRun, getTasks } from '../store/db.js';
 import { getAdapter, implementedPlatforms } from '../adapters/index.js';
 import { setCredential, clearCredential, hasCredential } from '../auth/credentials.js';
@@ -218,6 +219,15 @@ export class WebServer {
           note: r.note ?? undefined,
         })),
       };
+    }
+
+    // 确认单预览：从 manifest 快照还原每个平台将发表的内容
+    if (pathname === '/api/preview' && req.method === 'GET') {
+      const runId = url.searchParams.get('runId');
+      if (!runId) return { ok: false, error: '缺少 runId' };
+      const manifest = loadManifest(runId);
+      if (!manifest) return { ok: false, error: '该运行的 manifest 不存在' };
+      return { ok: true, data: manifestToViewModel(manifest) };
     }
 
     // 运行状态

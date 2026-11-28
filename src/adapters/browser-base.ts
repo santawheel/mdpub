@@ -15,6 +15,7 @@ import type {
 } from '../core/types.js';
 import { getCredential } from '../auth/credentials.js';
 import { findChromePath } from '../auth/browser-login.js';
+import { applyConfigOverrides } from './config-overrides.js';
 
 type Browser = import('playwright-core').Browser;
 type BrowserContext = import('playwright-core').BrowserContext;
@@ -80,10 +81,15 @@ export class BrowserAdapter implements Adapter {
   private cfg: BrowserAdapterConfig;
 
   constructor(cfg: BrowserAdapterConfig) {
-    this.cfg = cfg;
+    this.cfg = applyConfigOverrides(cfg);
     this.id = cfg.platform;
     this.version = cfg.version;
     this.capabilities = cfg.capabilities;
+  }
+
+  /** 当前生效的选择器配置（自检报告用它，便于用户复制修改） */
+  getConfig(): BrowserAdapterConfig {
+    return this.cfg;
   }
 
   validate(article: Article): ValidationResult {
@@ -108,6 +114,77 @@ export class BrowserAdapter implements Adapter {
       return { ok: true, message: `${this.cfg.name} 会话凭据存在（${cookies.length} 个 Cookie）` };
     } catch (e) {
       return { ok: false, message: `${this.cfg.name} 会话凭据损坏：${(e as Error).message}`, recovery: `mdpub login ${this.cfg.platform} --browser` };
+    }
+  }
+
+  /**
+   * 适配器自检：用已保存的登录态打开编辑器，逐个验证选择器是否命中。
+   * 只读不发布，可在真实账号上安全执行；登录态失效或页面改版会给出明确原因。
+   */
+  async selfCheck(): Promise<{
+    platform: PlatformId;
+    ok: boolean;
+    url: string;
+    matched: Record<string, string[]>;
+    missing: string[];
+    reason?: string;
+  }> {
+    const auth = await this.checkAuth();
+    if (!auth.ok) {
+      return { platform: this.id, ok: false, url: '', matched: {}, missing: [], reason: auth.message };
+    }
+    const chromePath = findChromePath();
+    if (!chromePath) {
+      return { platform: this.id, ok: false, url: '', matched: {}, missing: [], reason: '未找到本机 Chrome/Chromium' };
+    }
+    const cred = getCredential(this.id)!;
+    const pw = await import('playwright-core');
+    const browser = await pw.chromium.launch({
+      executablePath: chromePath,
+      headless: true,
+      args: ['--no-first-run', '--no-default-browser-check'],
+    });
+    try {
+      const context = await browser.newContext({ storageState: JSON.parse(cred.storageState) });
+      const page = await context.newPage();
+      await page.goto(this.cfg.editorUrl, { waitUntil: 'domcontentloaded', timeout: 30000 });
+      const missing: string[] = [];
+      for (const sel of this.cfg.readySelectors) {
+        try {
+          await page.locator(sel).first().waitFor({ state: 'visible', timeout: 10000 });
+        } catch {
+          missing.push(`就绪标志：${sel}`);
+        }
+      }
+      const url = page.url();
+      const loginExpired = /login|signin|passport/i.test(url);
+      const matched: Record<string, string[]> = {};
+      const groups: Array<[string, string[]]> = [
+        ['标题', this.cfg.titleSelectors],
+        ['正文', this.cfg.bodySelectors],
+        ['保存按钮', this.cfg.saveSelectors],
+      ];
+      for (const [name, selectors] of groups) {
+        matched[name] = [];
+        for (const sel of selectors) {
+          try {
+            if (await page.locator(sel).count()) matched[name].push(sel);
+          } catch { /* 非法选择器视为未命中 */ }
+        }
+        if (matched[name].length === 0) missing.push(`${name}：${selectors.join(' / ')}`);
+      }
+      return {
+        platform: this.id,
+        ok: !loginExpired && missing.length === 0,
+        url,
+        matched,
+        missing,
+        ...(loginExpired ? { reason: `登录态已失效（跳转到 ${url}），请执行 mdpub login ${this.id} --browser` } : {}),
+      };
+    } catch (e) {
+      return { platform: this.id, ok: false, url: '', matched: {}, missing: [], reason: (e as Error).message };
+    } finally {
+      await browser.close().catch(() => {});
     }
   }
 

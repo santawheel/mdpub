@@ -1,9 +1,10 @@
 import { Command } from 'commander';
 import chalk from 'chalk';
 import { parseArticle, articleHash, writeBackPublished } from '../core/frontmatter.js';
-import { resolveArticlePath } from '../core/paths.js';
+import { resolveArticlePath, DATA_DIR } from '../core/paths.js';
 import { runPipeline } from '../core/pipeline.js';
 import { confirmRun } from '../core/confirm.js';
+import { loadManifest, manifestToViewModel } from '../core/manifest.js';
 import { getAdapter, implementedPlatforms } from '../adapters/index.js';
 import { getRun, getTasks } from '../store/db.js';
 import { setCredential, getCredential } from '../auth/credentials.js';
@@ -78,9 +79,10 @@ program
 /** 环境检查 */
 program
   .command('doctor')
-  .description('检查各平台登录态、适配器版本')
+  .description('检查各平台登录态、适配器版本（--deep 用真实登录态验证选择器）')
   .option('-p, --platforms <list>', '逗号分隔的平台', 'all')
-  .action(safe(async (opts: { platforms: string }) => {
+  .option('--deep', '无头浏览器打开各平台编辑器，验证选择器是否仍然命中（只读不发布）')
+  .action(safe(async (opts: { platforms: string; deep?: boolean }) => {
     console.log(chalk.bold('\nmdpub doctor · 平台能力检查\n'));
     for (const platform of parsePlatforms(opts.platforms)) {
       const adapter = getAdapter(platform);
@@ -93,7 +95,25 @@ program
       const icon = auth.ok ? chalk.green('●') : chalk.red('●');
       console.log(`${icon} ${platform.padEnd(10)} v${adapter.version}  ${auth.message}`);
       if (!auth.ok && auth.recovery) console.log(`    恢复：${chalk.cyan(auth.recovery)}`);
-      if (!cred) console.log(chalk.gray(`    凭据未配置`));
+      if (!cred) console.log(chalk.gray('    凭据未配置'));
+    }
+
+    if (!opts.deep) return;
+    console.log(chalk.bold('\n深层自检（只读打开编辑器，不发布任何内容）\n'));
+    const fs = await import('node:fs');
+    const path = await import('node:path');
+    const reportDir = path.join(DATA_DIR, 'selfcheck');
+    fs.mkdirSync(reportDir, { recursive: true });
+    for (const platform of parsePlatforms(opts.platforms)) {
+      const adapter = getAdapter(platform);
+      if (!adapter || !('selfCheck' in adapter)) continue;
+      const check = await (adapter as unknown as {
+        selfCheck: () => Promise<{ ok: boolean; url: string; matched: Record<string, string[]>; missing: string[]; reason?: string }>;
+      }).selfCheck();
+      const report = { ...check, checkedAt: new Date().toISOString() };
+      fs.writeFileSync(path.join(reportDir, `${platform}.json`), JSON.stringify(report, null, 2), 'utf8');
+      console.log(`${check.ok ? chalk.green('✓') : chalk.red('✗')} ${platform.padEnd(10)} ${check.ok ? '选择器全部命中' : (check.reason ?? `失效：${check.missing.join('；')}`)}`);
+      console.log(chalk.gray(`    报告：${path.join(reportDir, platform + '.json')}`));
     }
   }));
 
@@ -219,6 +239,25 @@ program
       console.log(`  ${statusColor(task.status.padEnd(16))} ${task.platform.padEnd(10)} ${task.error ?? task.receipt ?? ''}`);
       if (task.draftId) console.log(chalk.gray(`    draft: ${task.draftId}`));
       if (task.url) console.log(chalk.gray(`    url: ${task.url}`));
+    }
+  }));
+
+/** 确认单预览：发表前核对每个平台实际将提交的内容 */
+program
+  .command('preview <runId>')
+  .description('查看某次运行的确认单（每平台标题/摘要/正文快照）')
+  .action(safe((runId: string) => {
+    const manifest = loadManifest(runId);
+    if (!manifest) throw new Error(`该运行的 manifest 不存在：${runId}`);
+    const vm = manifestToViewModel(manifest);
+    console.log(chalk.bold(`\n确认单 · ${runId}`));
+    console.log(`源文件：${vm.articlePath}\n`);
+    for (const p of vm.platforms) {
+      const auto = p.id === 'cnblogs';
+      console.log(chalk.bold(`  ${p.id.padEnd(10)} ${p.title}`));
+      console.log(chalk.gray(`    摘要：${p.summary.slice(0, 80) || '(空)'}`));
+      console.log(chalk.gray(`    正文：${p.body.length} 字符 · ${auto ? '可真实发表' : '仅存草稿，需人工发表'}`));
+      console.log(chalk.gray(`    适配器：v${p.adapterVersion || '?'}\n`));
     }
   }));
 
