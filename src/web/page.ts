@@ -282,6 +282,10 @@ a{color:var(--brand)}
     <div class="cred-box">
       <div class="section-label" style="margin-top:0">凭据</div>
       <div id="cred-list"></div>
+      <div class="cred-row" style="border-top:1px solid var(--border);margin-top:8px;padding-top:9px">
+        <select id="cred-clear-platform" class="cred-form" style="display:block;width:auto;flex:1;padding:5px 7px" aria-label="选择要清除凭据的平台"></select>
+        <button class="link-btn" id="cred-clear">清除凭据</button>
+      </div>
       <div class="cred-form" id="cred-form"></div>
     </div>
 
@@ -295,6 +299,7 @@ a{color:var(--brand)}
     <div class="doc-head">
       <h1 id="doc-title">选择一篇文章</h1>
       <span class="badge" id="doc-badge"></span>
+      <span class="badge" id="run-mode">演练模式</span>
       <span class="dirty" id="dirty-indicator"><svg class="icon" aria-hidden="true"><use href="#i-alert"/></svg>未保存</span>
     </div>
 
@@ -309,7 +314,10 @@ a{color:var(--brand)}
       <button class="btn" id="btn-new"><svg class="icon" aria-hidden="true"><use href="#i-plus"/></svg><span class="btn-label">新建文章</span></button>
       <button class="btn" id="btn-save"><svg class="icon" aria-hidden="true"><use href="#i-save"/></svg><span class="btn-label">保存</span></button>
       <button class="btn" id="btn-validate"><svg class="icon" aria-hidden="true"><use href="#i-check"/></svg><span class="btn-label">校验</span></button>
-      <button class="btn primary" id="btn-draft"><svg class="icon" aria-hidden="true"><use href="#i-play"/></svg><span class="btn-label">生成草稿</span></button>
+      <button class="btn" id="btn-doctor"><svg class="icon" aria-hidden="true"><use href="#i-shield"/></svg><span class="btn-label">自检</span></button>
+      <button class="btn primary" id="btn-publish-all"><svg class="icon" aria-hidden="true"><use href="#i-play"/></svg><span class="btn-label">一键发布</span></button>
+      <button class="btn" id="btn-draft"><svg class="icon" aria-hidden="true"><use href="#i-play"/></svg><span class="btn-label">生成草稿</span></button>
+      <button class="btn" id="btn-force" disabled><svg class="icon" aria-hidden="true"><use href="#i-history"/></svg><span class="btn-label">强制重跑</span></button>
       <button class="btn danger" id="btn-publish" disabled><svg class="icon" aria-hidden="true"><use href="#i-shield"/></svg><span class="btn-label">确认发布</span></button>
       <label class="live-toggle" id="live-toggle" title="勾选后才会真正调用平台接口；默认全程演练，不改动任何平台状态">
         <input type="checkbox" id="chk-live">
@@ -336,6 +344,9 @@ a{color:var(--brand)}
     <div class="card insp-card">
       <h3><svg class="icon" aria-hidden="true"><use href="#i-link"/></svg>平台状态</h3>
       <div class="platform-grid" id="platform-grid"></div>
+    </div>
+    <div class="card insp-card" id="doctor-section" style="display:none">
+      <h3><svg class="icon" aria-hidden="true"><use href="#i-shield"/></svg>自检结果</h3><div class="report" id="doctor-report"></div>
     </div>
     <div class="card insp-card" id="validation-section" style="display:none">
       <h3><svg class="icon" aria-hidden="true"><use href="#i-check"/></svg>校验结果</h3><div class="report" id="validation-report"></div>
@@ -408,8 +419,9 @@ a{color:var(--brand)}
 
   function renderPlatformGrid(){var implemented=state.platforms.filter(function(p){return p.implemented});
     $('#platform-grid').innerHTML=implemented.map(function(p){var st=state.results[p.id];var cls=!st?'off':(st.status==='failed'?'warn':'ok');var label=!st?'待处理':esc(st.status);
-      var cred=p.hasCredential?'':' <span class="missing">· 未配凭据</span>';
-      return '<div class="pcard"><div class="name">'+icon(p.id==='cnblogs'?'shield':'link')+NAMES[p.id]+'</div><span class="st '+cls+'"><span class="dot"></span>'+label+'</span><div class="cap">v'+esc(p.version||'?')+cred+'</div></div>';}).join('');}
+      var auth=p.authStatus||'unknown';var authLabel=auth==='valid'?'已验证':(auth==='invalid'?'已失效':'未知');
+      var authCls=auth==='valid'?'ok':(auth==='invalid'?'warn':'off');
+      return '<div class="pcard"><div class="name">'+icon(p.id==='cnblogs'?'shield':'link')+NAMES[p.id]+'</div><span class="st '+cls+'"><span class="dot"></span>'+label+'</span><div class="cap">凭据 <span class="'+authCls+'">'+authLabel+'</span> · v'+esc(p.version||'?')+'</div></div>';}).join('');}
 
   var CRED_FIELDS={
     cnblogs:[['blogName','博客名'],['username','MetaWeblog 登录名'],['token','访问令牌']],
@@ -426,12 +438,16 @@ a{color:var(--brand)}
   function renderCredList(){var impl=state.platforms.filter(function(p){return p.implemented});
     $('#cred-list').innerHTML=impl.map(function(p){
       var st=state.loginJobs[p.id];var busy=st&&(st.state==='starting'||st.state==='waiting');
-      var cls=p.hasCredential?'ok':'off';var tag=p.hasCredential?'● 已连接':'○ 未连接';
-      if(busy){cls='busy';tag='◌ 登录中…';}
+      var auth=p.authStatus;var cls=p.hasCredential?(auth==='valid'?'ok':(auth==='invalid'?'off':'busy')):'off';
+      var tag=!p.hasCredential?'○ 未配置':(busy?'◌ 登录中…':(auth==='valid'?'● 已验证':(auth==='invalid'?'● 已失效':'● 待验证')));
       var link=busy?'<span class="muted">处理中</span>':'<button class="link-btn" data-plat="'+p.id+'" aria-label="连接 '+esc(NAMES[p.id])+'">'+(p.hasCredential?'重新连接':'连接 ›')+'</button>';
-      return '<div class="cred-row"><span>'+NAMES[p.id]+' <span class="'+cls+'">'+tag+'</span></span>'+link+'</div>'
+      var hint=(p.message&&auth==='invalid')?' title="'+esc(p.message)+'"':'';
+      return '<div class="cred-row"'+hint+'><span>'+NAMES[p.id]+' <span class="'+cls+'">'+tag+'</span></span>'+link+'</div>'
     }).join('')||'<div class="empty">暂无已实现平台</div>';
     $$('#cred-list button[data-plat]').forEach(function(b){b.onclick=function(){startLogin(b.dataset.plat)};});
+    var clear=$('#cred-clear-platform');var selected=clear.value;
+    clear.innerHTML=impl.map(function(p){return '<option value="'+p.id+'">'+esc(NAMES[p.id])+'</option>'}).join('');
+    if(selected&&impl.some(function(p){return p.id===selected}))clear.value=selected;
     var manual=document.createElement('div');manual.style.cssText='margin-top:8px;font-size:10.5px;color:var(--text-3)';
     manual.innerHTML='连接失败？<button class="link-btn" id="manual-link">手动填凭据 ›</button>';
     $('#cred-list').appendChild(manual);
@@ -482,7 +498,8 @@ a{color:var(--brand)}
     state.current=name;state.savedContent=r.data.content;state.validated=false;state.confirmed=false;state.runId=null;state.results={};
     $('#editor').value=r.data.content;$('#doc-title').textContent=name;
     $('#doc-badge').textContent=Math.round(r.data.content.length/1024*10)/10+' KB';
-    $('#validation-section').style.display='none';$('#result-section').style.display='none';$('#btn-publish').disabled=true;
+    $('#validation-section').style.display='none';$('#result-section').style.display='none';$('#doctor-section').style.display='none';
+    $('#btn-publish').disabled=true;$('#btn-force').disabled=true;$('#run-mode').textContent=($('#chk-live')&&$('#chk-live').checked)?'真实模式':'演练模式';
     $$('.article-item').forEach(function(b){b.classList.toggle('active',b.dataset.name===name)});
     updateEditorMeta();renderStepper();renderPlatformGrid();clearError();closeSide();
     log('已载入 '+name,'ok');}
@@ -502,22 +519,75 @@ a{color:var(--brand)}
     html+='</table>';$('#validation-report').innerHTML=html;$('#validation-section').style.display='block';
     state.validated=true;renderStepper();log('校验完成','ok');toast('校验完成','success');}
 
-  async function run(dryRun){if(!state.current){toast('请先选择文章','warn');return;}
-    var btn=$('#btn-draft');setBusy(btn,true,'生成中…','生成草稿');
-    log('开始处理（'+(dryRun?'dry-run':'真实')+'）…');
+  function renderResultsTable(results,runId){var html='<p>运行 ID：<code>'+esc(runId||'')+'</code></p><table><tr><th>平台</th><th>状态</th><th>说明</th></tr>';
+    for(var p of Object.keys(results||{})){var x=results[p];var failed=x.status==='failed'||x.status==='manual-required';var cls=failed?'fail':(x.status==='skipped'?'warn':'ok');
+      html+='<tr><td>'+esc(NAMES[p]||p)+'</td><td><span class="status-tag '+cls+'">'+esc(x.status)+'</span></td><td>'+esc(x.message||'')+'</td></tr>';}
+    html+='</table>';$('#result-report').innerHTML=html;$('#result-section').style.display='block';}
+
+  function pollRun(runId){var tries=0;var active=['planned','rendering','drafted','awaiting_confirm','publishing','verifying'];
+    var timer=setInterval(async function(){
+      tries++;
+      var s;
+      try{s=await api('/api/status?runId='+encodeURIComponent(runId));}
+      catch(e){if(tries>120){clearInterval(timer);showError('轮询失败：'+e.message);}return;}
+      if(!s.ok){
+        if((s.error||'').indexOf('不存在')>=0&&tries<10)return;
+        clearInterval(timer);showError(s.error||'运行状态读取失败');return;
+      }
+      var tasks=s.data.tasks||[];state.results={};
+      tasks.forEach(function(t){state.results[t.platform]={status:t.status,message:t.error||t.receipt||''}});
+      renderPlatformGrid();renderResultsTable(state.results,runId);
+      var pending=tasks.some(function(t){return active.indexOf(t.status)>=0});
+      if(!pending||tries>120){clearInterval(timer);state.confirmed=true;renderStepper();loadRuns();loadPlatforms();
+        log('一键发布已结束：'+runId,'ok');toast('一键发布已结束，请核对每个平台结果','success');}
+    },1500);}
+
+  async function run(dryRun,force){if(!state.current){toast('请先选择文章','warn');return;}
+    var btn=force?$('#btn-force'):$('#btn-draft');setBusy(btn,true,force?'重跑中…':'生成中…',force?'强制重跑':'生成草稿');
+    log('开始处理（'+(dryRun?'dry-run':'真实')+(force?' · 强制重跑':'')+'）…');
     var r;
-    try{r=await api('/api/run',{method:'POST',body:{name:state.current,platforms:ALL,dryRun:dryRun}});}
+    try{r=await api('/api/run',{method:'POST',body:{name:state.current,platforms:ALL,dryRun:dryRun,force:!!force}});}
     catch(e){showError('请求失败：'+e.message);toast('请求失败','error');return;}
-    finally{setBusy(btn,false,'生成中…','生成草稿');}
+    finally{setBusy(btn,false,force?'重跑中…':'生成中…',force?'强制重跑':'生成草稿');}
     if(!r.ok){toast(r.error,'error');log('失败：'+r.error,'err');showError(r.error);return;}
     clearError();
     var d=r.data;state.runId=d.runId;state.results=d.results;state.confirmed=false;
+    $('#run-mode').textContent=dryRun?'演练模式':'真实模式';
+    $('#btn-force').disabled=false;$('#btn-publish').disabled=false;
     renderPlatformGrid();renderStepper();loadRuns();
-    var html='<p>运行 ID：<code>'+esc(d.runId)+'</code></p><table><tr><th>平台</th><th>状态</th><th>说明</th></tr>';
-    for(var p of Object.keys(d.results)){var x=d.results[p];var cls=x.status==='failed'?'fail':(x.status==='skipped'?'warn':'ok');
-      html+='<tr><td>'+NAMES[p]+'</td><td><span class="status-tag '+cls+'">'+esc(x.status)+'</span></td><td>'+esc(x.message||'')+'</td></tr>';}
-    html+='</table>';$('#result-report').innerHTML=html;$('#result-section').style.display='block';
-    $('#btn-publish').disabled=false;log('草稿已生成：'+d.runId,'ok');toast(dryRun?'dry-run 完成，可查看确认单':'草稿已就绪','success');}
+    renderResultsTable(d.results,d.runId);
+    log((force?'强制重跑完成：':'草稿已生成：')+d.runId,'ok');toast(dryRun?'dry-run 完成，可查看确认单':'草稿已就绪','success');}
+
+  async function publishAll(){if(!state.current){toast('请先选择文章','warn');return;}
+    var btn=$('#btn-publish-all');setBusy(btn,true,'发布中…','一键发布');
+    log('启动一键发布：真实草稿 + 自动确认');
+    var r;
+    try{r=await api('/api/publish',{method:'POST',body:{name:state.current,platforms:ALL,force:false}});}
+    catch(e){showError('请求失败：'+e.message);toast('请求失败','error');return;}
+    finally{setBusy(btn,false,'发布中…','一键发布');}
+    if(!r.ok){toast(r.error,'error');log('失败：'+r.error,'err');showError(r.error);return;}
+    clearError();state.runId=r.data.runId;state.results={};state.confirmed=false;
+    $('#run-mode').textContent='真实一键发布';$('#btn-force').disabled=false;$('#btn-publish').disabled=false;
+    renderPlatformGrid();renderStepper();loadRuns();
+    log('一键发布已启动：'+state.runId,'ok');toast('一键发布已启动，正在轮询平台结果','success');
+    pollRun(state.runId);}
+
+  async function runDoctor(){var btn=$('#btn-doctor');setBusy(btn,true,'自检中…','自检');
+    var r;
+    try{r=await api('/api/doctor',{method:'POST',body:{platforms:ALL}});}
+    catch(e){showError('自检请求失败：'+e.message);toast('自检失败','error');return;}
+    finally{setBusy(btn,false,'自检中…','自检');}
+    if(!r.ok){toast(r.error,'error');showError(r.error);return;}
+    var html='<table><tr><th>平台</th><th>鉴权</th><th>命中</th><th>缺失</th><th>恢复动作</th></tr>';
+    for(var i=0;i<r.data.length;i++){var d=r.data[i];var matched=Object.keys(d.matched||{}).map(function(k){return k+':'+(d.matched[k]||[]).length}).join('，')||'—';
+      html+='<tr><td>'+esc(NAMES[d.platform]||d.platform)+'</td><td><span class="status-tag '+(d.authStatus==='valid'?'ok':'fail')+'">'+esc(d.authStatus)+'</span></td><td>'+esc(matched)+'</td><td>'+esc((d.missing||[]).join('、')||'—')+'</td><td>'+esc(d.recovery||d.message||'—')+'</td></tr>';}
+    html+='</table>';$('#doctor-report').innerHTML=html;$('#doctor-section').style.display='block';
+    log('自检完成，共 '+r.data.length+' 个平台','ok');toast('自检完成','success');}
+
+  async function clearCredential(){var platform=$('#cred-clear-platform').value;if(!platform){toast('请选择平台','warn');return;}
+    var r=await api('/api/credential',{method:'DELETE',body:{platform:platform}});
+    if(!r.ok){toast('清除失败：'+r.error,'error');showError(r.error);return;}
+    toast(NAMES[platform]+' 凭据已清除','success');log(NAMES[platform]+' 凭据已清除','ok');await loadPlatforms();}
 
   async function loadRuns(){var r=await api('/api/runs');state.runs=r.data||[];
     $('#runs').innerHTML=state.runs.slice(0,10).map(function(x){return '<button class="run-item" data-id="'+esc(x.id)+'">'+esc(x.id.replace('run_',''))+'<small>'+esc(x.status)+'</small></button>'}).join('')||'<div class="empty">暂无运行记录</div>';
@@ -526,16 +596,16 @@ a{color:var(--brand)}
   async function restoreRun(id){var s=await api('/api/status?runId='+encodeURIComponent(id));if(!s.ok){toast(s.error,'error');showError(s.error);return;}
     state.runId=id;state.results={};state.confirmed=false;
     (s.data.tasks||[]).forEach(function(t){state.results[t.platform]={status:t.status,message:t.error||t.receipt||''}});
-    renderPlatformGrid();renderStepper();$('#btn-publish').disabled=false;$('#result-section').style.display='none';
+    renderPlatformGrid();renderStepper();$('#btn-publish').disabled=false;$('#btn-force').disabled=false;$('#run-mode').textContent='已恢复运行';$('#result-section').style.display='none';
     clearError();log('已恢复运行 '+id,'ok');toast('已恢复运行，可查看确认单或确认发布','success');closeSide();}
 
   async function showConfirmSheet(){if(!state.runId){toast('请先生成草稿或从历史恢复运行','warn');return false;}
     var r=await api('/api/preview?runId='+encodeURIComponent(state.runId));
     if(!r.ok){toast(r.error,'error');showError(r.error);return false;}
     clearError();var d=r.data;var html='<p>运行 <code>'+esc(d.runId)+'</code> · '+d.platforms.length+' 个平台 · 源文件 '+esc(d.articlePath)+'</p>';
-    for(var i=0;i<d.platforms.length;i++){var p=d.platforms[i];var auto=p.id==='cnblogs';
+    for(var i=0;i<d.platforms.length;i++){var p=d.platforms[i];
       var preview=p.body.length>500?p.body.slice(0,500)+'…（共 '+p.body.length+' 字符）':p.body;
-      html+='<div class="sheet-card"><h4>'+esc(NAMES[p.id]||p.id)+' <span class="badge'+(auto?' accent':'')+'">'+(auto?'真实发表':'仅草稿 · 人工发表')+'</span></h4>';
+      html+='<div class="sheet-card"><h4>'+esc(NAMES[p.id]||p.id)+' <span class="badge accent">会话自动发表</span></h4>';
       html+='<div class="sheet-kv"><b>标题：</b>'+esc(p.title)+'</div>';
       html+='<div class="sheet-kv"><b>摘要：</b>'+esc(p.summary||'(空)')+'</div>';
       html+='<pre>'+esc(preview)+'</pre></div>';}
@@ -545,12 +615,10 @@ a{color:var(--brand)}
     var r=await api('/api/confirm',{method:'POST',body:{runId:state.runId,platforms:ALL,dryRun:!live}});
     setBusy(btn,false,'处理中…','确认继续');closeModal();
     if(!r.ok){toast(r.error,'error');showError(r.error);return;}
-    clearError();var d=r.data;var html='<table><tr><th>平台</th><th>状态</th><th>说明</th></tr>';
-    for(var p of Object.keys(d)){var x=d[p];html+='<tr><td>'+esc(NAMES[p]||p)+'</td><td>'+esc(x.status)+'</td><td>'+esc(x.message||'')+'</td></tr>';}
-    html+='</table>';$('#result-report').innerHTML=html;$('#result-section').style.display='block';loadRuns();
-    state.confirmed=true;renderStepper();
-    log(live?'发表流程完成（博客园真实发表，其余平台为草稿待人工）':'确认演练完成（状态未改动）',live?'ok':'');
-    toast(live?'流程完成：草稿型平台需人工发表':'演练完成（未真实发表）',live?'success':'warn');}
+    clearError();var d=r.data;renderResultsTable(d,state.runId);loadRuns();
+    state.confirmed=true;$('#run-mode').textContent=live?'真实确认完成':'演练确认完成';renderStepper();
+    log(live?'确认流程完成，请逐平台核对回执':'确认演练完成（状态未改动）',live?'ok':'');
+    toast(live?'确认完成：请核对每个平台的真实状态':'演练完成（未真实发表）',live?'success':'warn');}
 
   async function confirm(){if(!state.runId){toast('请先生成草稿或从历史恢复运行','warn');return;}
     state.confirmLive=!!($('#chk-live')&&$('#chk-live').checked);
@@ -566,8 +634,12 @@ a{color:var(--brand)}
       .catch(function(e){showError('保存失败：'+e.message);toast('保存失败','error');})
       .finally(function(){setBusy(btn,false,'保存中…','保存');});};
   $('#btn-validate').onclick=validate;
-  $('#btn-draft').onclick=function(){run(!($('#chk-live')&&$('#chk-live').checked))};
+  $('#btn-doctor').onclick=runDoctor;
+  $('#btn-publish-all').onclick=publishAll;
+  $('#btn-draft').onclick=function(){run(!($('#chk-live')&&$('#chk-live').checked),false)};
+  $('#btn-force').onclick=function(){run(false,true)};
   $('#btn-publish').onclick=confirm;
+  $('#cred-clear').onclick=clearCredential;
   $('#confirm-cancel').onclick=closeModal;
   $('#confirm-close').onclick=closeModal;
   $('#confirm-modal').onclick=function(e){if(e.target===$('#confirm-modal'))closeModal()};
@@ -576,7 +648,9 @@ a{color:var(--brand)}
   $('#btn-menu').onclick=openSide;
   $('#btn-close-side').onclick=closeSide;
   $('#side-backdrop').onclick=closeSide;
-  $('#chk-live').onchange=function(){var on=this.checked;$('#live-toggle').classList.toggle('on',on);$('#mode-label').textContent=on?'真实模式':'演练模式';log(on?'已切换到真实模式：仅博客园会真实发表':'已切换到演练模式：不改动任何平台状态',on?'err':'ok');};
+  $('#chk-live').onchange=function(){var on=this.checked;$('#live-toggle').classList.toggle('on',on);$('#mode-label').textContent=on?'真实模式':'演练模式';
+    if(!state.confirmed)$('#run-mode').textContent=on?'真实模式':'演练模式';
+    log(on?'已切换到真实模式：确认时会调用平台自动发表':'已切换到演练模式：不改动任何平台状态',on?'err':'ok');};
   $('#editor').addEventListener('input',updateEditorMeta);
   document.addEventListener('keydown',function(e){
     if(e.key==='Escape'){if($('#confirm-modal').classList.contains('show'))closeModal();else closeSide();}
