@@ -9,10 +9,34 @@ import { confirmRun } from '../core/confirm.js';
 import { loadManifest, manifestToViewModel } from '../core/manifest.js';
 import { getRun, getTasks } from '../store/db.js';
 import { getAdapter, implementedPlatforms } from '../adapters/index.js';
-import { setCredential, clearCredential, hasCredential } from '../auth/credentials.js';
+import { setCredential, clearCredential, hasCredential, getCredentialStatus } from '../auth/credentials.js';
 import { guideLogin, getLoginHint, type LoginStatus } from '../auth/browser-login.js';
 import { ALL_PLATFORMS, type PlatformId } from '../core/types.js';
 import { renderPage } from './page.js';
+
+export async function platformAuthStatus(platform: PlatformId): Promise<{
+  authStatus: 'valid' | 'invalid' | 'unknown';
+  message: string;
+  recovery?: string;
+}> {
+  const credentialStatus = getCredentialStatus();
+  if (credentialStatus.corrupted) {
+    return {
+      authStatus: 'unknown',
+      message: credentialStatus.message ?? '凭据损坏',
+      recovery: '请重新登录或清除凭据',
+    };
+  }
+  const adapter = getAdapter(platform);
+  if (!adapter) return { authStatus: 'unknown', message: '适配器未实现' };
+  if (!adapter.checkAuth) return { authStatus: 'unknown', message: '该平台不支持鉴权检查' };
+  const auth = await adapter.checkAuth();
+  return {
+    authStatus: auth.ok ? 'valid' : 'invalid',
+    message: auth.message,
+    recovery: auth.recovery,
+  };
+}
 
 export interface WebServerOptions {
   port: number;
@@ -274,12 +298,16 @@ export class WebServer {
       const platforms = [];
       for (const p of ALL_PLATFORMS) {
         const adapter = getAdapter(p);
+        const auth = await platformAuthStatus(p);
         platforms.push({
           id: p,
           implemented: implementedPlatforms().includes(p),
           version: adapter?.version,
           hasCredential: hasCredential(p),
           capabilities: adapter?.capabilities,
+          authStatus: auth.authStatus,
+          message: auth.message,
+          recovery: auth.recovery,
         });
       }
       return { ok: true, data: platforms };

@@ -130,7 +130,8 @@ export class CnblogsAdapter implements Adapter {
       };
     }
     try {
-      await client.call('blogger.getUsersBlogs', ['', '']);
+      const cred = getCredential('cnblogs')!;
+      await client.call('blogger.getUsersBlogs', ['', cred.username, cred.token]);
       return { ok: true, message: '博客园 MetaWeblog 鉴权有效' };
     } catch (e) {
       return {

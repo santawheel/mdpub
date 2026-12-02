@@ -19,6 +19,9 @@ import { applyConfigOverrides } from './config-overrides.js';
 type Browser = import('playwright-core').Browser;
 type Page = import('playwright-core').Page;
 
+const AUTH_CACHE_MS = 5 * 60 * 1000;
+const authCache = new Map<PlatformId, { validUntil: number; result: AuthResult }>();
+
 /** 正文注入策略 */
 export type BodyMode = 'markdown' | 'html-clipboard' | 'html-text';
 
@@ -101,17 +104,53 @@ export class BrowserAdapter implements Adapter {
   }
 
   async checkAuth(): Promise<AuthResult> {
-    const cred = getCredential(this.cfg.platform);
-    if (!cred?.storageState) {
-      return { ok: false, message: `${this.cfg.name} 未登录（缺少 storageState）`, recovery: `mdpub login ${this.cfg.platform} --browser` };
+    const cached = authCache.get(this.cfg.platform);
+    if (cached && cached.validUntil > Date.now()) {
+      return { ...cached.result, message: `${cached.result.message}（缓存）` };
     }
+    const cred = getCredential(this.cfg.platform);
+    const recovery = `mdpub login ${this.cfg.platform} --browser`;
+    if (!cred?.storageState) {
+      return { ok: false, message: `${this.cfg.name} 未登录（缺少 storageState）`, recovery };
+    }
+    let storageState: unknown;
     try {
-      const state = JSON.parse(cred.storageState);
-      const cookies = state.cookies ?? [];
+      storageState = JSON.parse(cred.storageState);
+      const cookies = (storageState as { cookies?: unknown[] }).cookies ?? [];
       if (!cookies.length) throw new Error('会话为空');
-      return { ok: true, message: `${this.cfg.name} 会话凭据存在（${cookies.length} 个 Cookie）` };
     } catch (e) {
-      return { ok: false, message: `${this.cfg.name} 会话凭据损坏：${(e as Error).message}`, recovery: `mdpub login ${this.cfg.platform} --browser` };
+      return { ok: false, message: `${this.cfg.name} 会话凭据损坏：${(e as Error).message}`, recovery };
+    }
+    const chromePath = findChromePath();
+    if (!chromePath) {
+      return { ok: false, message: `${this.cfg.name} 鉴权检查失败：未找到本机 Chrome/Chromium`, recovery };
+    }
+    const pw = await import('playwright-core');
+    const browser = await pw.chromium.launch({
+      executablePath: chromePath,
+      headless: true,
+      args: ['--no-first-run', '--no-default-browser-check'],
+    });
+    try {
+      const context = await browser.newContext({ storageState: storageState as never });
+      const page = await context.newPage();
+      await page.goto(this.cfg.editorUrl, { waitUntil: 'domcontentloaded', timeout: 15000 });
+      const url = page.url();
+      if (/login|signin|passport/i.test(url)) {
+        return { ok: false, message: `${this.cfg.name} 会话已失效（跳转到登录页）`, recovery };
+      }
+      const result: AuthResult = {
+        ok: true,
+        message: `${this.cfg.name} 会话实测有效`,
+        recovery,
+        validUntil: Date.now() + AUTH_CACHE_MS,
+      };
+      authCache.set(this.cfg.platform, { validUntil: result.validUntil!, result });
+      return result;
+    } catch (e) {
+      return { ok: false, message: `${this.cfg.name} 鉴权检查失败：${(e as Error).message}`, recovery };
+    } finally {
+      await browser.close().catch(() => {});
     }
   }
 

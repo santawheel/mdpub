@@ -16,11 +16,17 @@ interface EncryptedStore {
 
 export type CredentialMap = Partial<Record<PlatformId, Record<string, string>>>;
 
+let credentialError: string | null = null;
+
 function readStore(): EncryptedStore | null {
-  if (!fs.existsSync(CREDENTIALS_PATH)) return null;
+  if (!fs.existsSync(CREDENTIALS_PATH)) {
+    credentialError = null;
+    return null;
+  }
   try {
     return JSON.parse(fs.readFileSync(CREDENTIALS_PATH, 'utf8')) as EncryptedStore;
   } catch {
+    credentialError = '凭据损坏：文件格式错误，请重新登录';
     return null;
   }
 }
@@ -45,17 +51,33 @@ export function loadCredentials(): CredentialMap {
   // 优先用系统钥匙串里的主密钥；失败则尝试旧版机器派生密钥并自动迁移
   const plain = decryptWith(store, getMasterKey(salt));
   if (plain !== null) {
-    try { return JSON.parse(plain) as CredentialMap; } catch { return {}; }
+    try {
+      const creds = JSON.parse(plain) as CredentialMap;
+      credentialError = null;
+      return creds;
+    } catch {
+      credentialError = '凭据内容损坏，请重新登录';
+      return {};
+    }
   }
   const legacy = decryptWith(store, legacySecret(salt));
-  if (legacy === null) return {};
+  if (legacy === null) {
+    credentialError = '凭据解密失败，请重新登录';
+    return {};
+  }
   try {
     const creds = JSON.parse(legacy) as CredentialMap;
     saveCredentials(creds); // 用新主密钥重写，完成无感迁移
+    credentialError = null;
     return creds;
   } catch {
+    credentialError = '凭据内容损坏，请重新登录';
     return {};
   }
+}
+
+export function getCredentialStatus(): { corrupted: boolean; message?: string } {
+  return credentialError ? { corrupted: true, message: credentialError } : { corrupted: false };
 }
 
 export function saveCredentials(creds: CredentialMap): void {

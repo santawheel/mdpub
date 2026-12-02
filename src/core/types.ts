@@ -231,6 +231,8 @@ export interface AuthResult {
   message: string;
   /** 恢复动作，如重新登录命令 */
   recovery?: string;
+  /** 鉴权缓存到期时间（毫秒时间戳） */
+  validUntil?: number;
 }
 
 export interface ExistingRef {
