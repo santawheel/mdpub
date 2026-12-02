@@ -1,4 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
+import fs from 'node:fs';
+import path from 'node:path';
 
 const harness = vi.hoisted(() => ({
   cred: { storageState: JSON.stringify({ cookies: [{ name: 's', value: 'x' }] }) } as Record<string, string> | null,
@@ -63,6 +65,8 @@ vi.mock('playwright-core', () => ({
 }));
 
 import { BrowserAdapter, type BrowserAdapterConfig } from '../../src/adapters/browser-base.js';
+import { applyConfigOverrides } from '../../src/adapters/config-overrides.js';
+import { WechatAdapter } from '../../src/adapters/wechat.js';
 import type { RenderedPayload } from '../../src/core/types.js';
 
 const config: BrowserAdapterConfig = {
@@ -119,10 +123,36 @@ describe('浏览器平台自动发表', () => {
       .rejects.toThrow(/登录/);
   });
 
-  it('配置 confirmSelectors 时点击二次确认弹窗', async () => {
-    const cfg = { ...config, platform: 'wechat' as const, confirmSelectors: ['button:has-text("确认发表")'] };
-    await new BrowserAdapter(cfg).publish({ id: 'd1', platform: 'wechat', dryRun: false });
-    expect(harness.clicks).toContain('button:has-text("确认发表")');
+  it('真实公众号配置会点击二次确认弹窗', async () => {
+    const adapter = new WechatAdapter();
+    expect(adapter.getConfig().confirmSelectors?.length).toBeGreaterThan(0);
+    await adapter.publish({ id: 'd1', platform: 'wechat', dryRun: false });
+    expect(harness.clicks).toContain(adapter.getConfig().confirmSelectors![0]);
+  });
+
+  it('出现验证页面时抛错且不绕过', async () => {
+    harness.bodyText = '请输入验证码完成安全验证';
+    await expect(new BrowserAdapter(config).publish({ id: 'd1', platform: 'juejin', dryRun: false }))
+      .rejects.toThrow(/验证页面/);
+  });
+
+  it('selfCheck 报告发布与确认选择器', async () => {
+    const check = await new WechatAdapter().selfCheck();
+    expect(check.matched['发布按钮']).toContain('button:has-text("发表")');
+    expect(check.matched['确认弹窗']).toContain('button:has-text("确认")');
+  });
+
+  it('配置覆盖把 publishedUrlPattern 字符串转成正则', () => {
+    const configDir = '/tmp/mdpub-browser-publish-test/config';
+    fs.mkdirSync(configDir, { recursive: true });
+    fs.writeFileSync(path.join(configDir, 'adapters.json'), JSON.stringify({
+      juejin: { publishedUrlPattern: 'success/\\d+' },
+    }), 'utf8');
+
+    const overridden = applyConfigOverrides(config);
+    expect(overridden.publishedUrlPattern).toBeInstanceOf(RegExp);
+    expect(overridden.publishedUrlPattern!.test('https://juejin.cn/success/9')).toBe(true);
+    fs.rmSync(path.join(configDir, 'adapters.json'), { force: true });
   });
 
   it('createDraft 返回真实草稿 URL', async () => {

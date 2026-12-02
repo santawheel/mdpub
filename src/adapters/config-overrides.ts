@@ -8,10 +8,11 @@ import { PROJECT_ROOT } from '../core/paths.js';
 import type { PlatformId } from '../core/types.js';
 import type { BrowserAdapterConfig } from './browser-base.js';
 
-type Override = Partial<Omit<BrowserAdapterConfig, 'savedUrlPattern' | 'publishedUrlPattern'>> & {
+type Override = Partial<Omit<BrowserAdapterConfig, 'savedUrlPattern' | 'publishedUrlPattern' | 'draftUrlPattern'>> & {
   /** 用字符串声明，加载时转成 RegExp */
   savedUrlPattern?: string;
   publishedUrlPattern?: string;
+  draftUrlPattern?: string;
 };
 
 export function adapterConfigPath(): string {
@@ -25,12 +26,13 @@ export function applyConfigOverrides(cfg: BrowserAdapterConfig): BrowserAdapterC
     const all = JSON.parse(fs.readFileSync(file, 'utf8')) as Partial<Record<PlatformId, Override>>;
     const override = all[cfg.platform];
     if (!override) return cfg;
-    const { savedUrlPattern, publishedUrlPattern, ...rest } = override;
+    const { savedUrlPattern, publishedUrlPattern, draftUrlPattern, ...rest } = override;
     return {
       ...cfg,
       ...rest,
       ...(savedUrlPattern ? { savedUrlPattern: new RegExp(savedUrlPattern) } : {}),
       ...(publishedUrlPattern ? { publishedUrlPattern: new RegExp(publishedUrlPattern) } : {}),
+      ...(draftUrlPattern ? { draftUrlPattern: new RegExp(draftUrlPattern) } : {}),
     };
   } catch (e) {
     console.warn(`[mdpub] ${path.basename(file)} 解析失败，使用内置选择器：${(e as Error).message}`);

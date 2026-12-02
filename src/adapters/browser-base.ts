@@ -46,6 +46,8 @@ export interface BrowserAdapterConfig {
   savedUrlPattern?: RegExp;
   /** 保存成功的页面文本特征（可选） */
   savedTextHint?: string;
+  /** 从草稿 URL 提取真实草稿 ID 的正则，第一个捕获组为 ID */
+  draftUrlPattern?: RegExp;
   /** 是否需要点击激活标题（CSDN 隐藏 input） */
   activateTitle?: boolean;
   /** 是否用真实鼠标坐标点击（Vue 不响应 JS click） */
@@ -361,7 +363,8 @@ export class BrowserAdapter implements Adapter {
       const text = await page.locator('body').innerText().catch(() => '');
       const urlOk = this.cfg.savedUrlPattern ? this.cfg.savedUrlPattern.test(url) : false;
       const textOk = detectSaved(text, this.cfg.savedTextHint);
-      const draftId = url.match(/\/(?:p|article|drafts?)\/(\d+)/)?.[1] ?? `browser-${this.cfg.platform}-${Date.now()}`;
+      const customId = this.cfg.draftUrlPattern ? url.match(this.cfg.draftUrlPattern)?.[1] : undefined;
+      const draftId = customId ?? url.match(/\/(?:p|article|drafts?)\/(\d+)/)?.[1] ?? `browser-${this.cfg.platform}-${Date.now()}`;
 
       return {
         id: draftId,
@@ -424,6 +427,9 @@ export class BrowserAdapter implements Adapter {
       }
       await sleep(1500);
       const url = page.url();
+      if (/login|signin|passport/i.test(url)) {
+        throw new Error(`${this.cfg.name} 登录态已失效（发布后跳转到 ${url}），请重新执行 mdpub login ${this.cfg.platform} --browser`);
+      }
       const text = await page.locator('body').innerText().catch(() => '');
       if (/验证码|风控|安全验证/.test(text)) {
         throw new Error(`${this.cfg.name} 发布遇到验证页面，请人工处理（工具不做绕过）`);
@@ -452,7 +458,9 @@ export class BrowserAdapter implements Adapter {
   async verify(ref: DraftRef | PublishResult): Promise<VerifyResult> {
     if ('dryRun' in ref && ref.dryRun) return { ok: true, status: 'dryrun', message: 'dry-run 跳过回读' };
     if ('status' in ref && ref.status === 'published') {
-      if (!ref.url) return { ok: true, status: 'published', message: `${this.cfg.name} 已发表（发布时已捕获成功信号）` };
+      if (!ref.url) {
+        return { ok: false, status: 'failed', message: `${this.cfg.name} 发布回执缺少 URL，无法回读确认` };
+      }
       const cred = getCredential(this.cfg.platform);
       if (!cred?.storageState) return { ok: false, status: 'failed', message: '回读发表页缺少登录态' };
       const chromePath = findChromePath();
@@ -468,8 +476,7 @@ export class BrowserAdapter implements Adapter {
         await page.goto(ref.url, { waitUntil: 'domcontentloaded', timeout: 30000 });
         const text = await page.locator('body').innerText().catch(() => '');
         const ok = (this.cfg.publishedUrlPattern?.test(page.url()) ?? false)
-          || detectSaved(text, this.cfg.publishedTextHint)
-          || page.url() === ref.url;
+          || detectSaved(text, this.cfg.publishedTextHint);
         return {
           ok,
           url: page.url(),
