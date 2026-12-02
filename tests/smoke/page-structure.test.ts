@@ -33,4 +33,11 @@ describe('Web UI 接线结构', () => {
     expect(html).toContain('汇总：已发表');
     expect(html).toContain("'manual-required'");
   });
+
+  it('轮询会取消旧任务、校验 runId 并按 run.dryRun 显示模式', () => {
+    const html = renderPage('token');
+    expect(html).toContain('pollTimer:null');
+    expect(html).toContain('state.runId!==runId');
+    expect(html).toContain('s.data.run.dryRun');
+  });
 });

@@ -383,7 +383,7 @@ a{color:var(--brand)}
   var $=function(s){return document.querySelector(s)};
   var $$=function(s){return Array.prototype.slice.call(document.querySelectorAll(s))};
   function icon(name){return '<svg class="icon" aria-hidden="true"><use href="#i-'+name+'"/></svg>'}
-  var state={articles:[],current:null,platforms:[],runId:null,results:{},selected:[],loginJobs:{},runs:[],confirmLive:false,validated:false,confirmed:false,savedContent:''};
+  var state={articles:[],current:null,platforms:[],runId:null,results:{},selected:[],loginJobs:{},runs:[],confirmLive:false,validated:false,confirmed:false,savedContent:'',pollTimer:null};
   var ALL=['cnblogs','juejin','csdn','zhihu','wechat'];
   var NAMES={cnblogs:'博客园',juejin:'稀土掘金',csdn:'CSDN',zhihu:'知乎',wechat:'公众号'};
   var toastTimer=null,lastFocus=null;
@@ -495,6 +495,7 @@ a{color:var(--brand)}
     form.classList.remove('open');await loadPlatforms();}
 
   async function selectArticle(name){var r=await api('/api/article?name='+encodeURIComponent(name));if(!r.ok){toast(r.error,'error');return;}
+    cancelPolling();
     state.current=name;state.savedContent=r.data.content;state.validated=false;state.confirmed=false;state.runId=null;state.results={};
     $('#editor').value=r.data.content;$('#doc-title').textContent=name;
     $('#doc-badge').textContent=Math.round(r.data.content.length/1024*10)/10+' KB';
@@ -527,25 +528,30 @@ a{color:var(--brand)}
       html+='<tr><td>'+esc(NAMES[p]||p)+'</td><td><span class="status-tag '+cls+'">'+esc(x.status)+'</span></td><td>'+esc(x.message||'')+'</td></tr>';}
     html+='</table>';$('#result-report').innerHTML=html;$('#result-section').style.display='block';}
 
-  function pollRun(runId){var tries=0;var active=['planned','rendering','drafted','awaiting_confirm','publishing','verifying'];
+  function cancelPolling(){if(state.pollTimer){clearInterval(state.pollTimer);state.pollTimer=null;}}
+
+  function pollRun(runId){cancelPolling();var tries=0;var active=['planned','rendering','drafted','awaiting_confirm','publishing','verifying'];
     var timer=setInterval(async function(){
+      if(state.runId!==runId){clearInterval(timer);if(state.pollTimer===timer)state.pollTimer=null;return;}
       tries++;
       var s;
       try{s=await api('/api/status?runId='+encodeURIComponent(runId));}
-      catch(e){if(tries>120){clearInterval(timer);showError('轮询失败：'+e.message);}return;}
+      catch(e){if(tries>120){clearInterval(timer);state.pollTimer=null;showError('轮询失败：'+e.message);}return;}
       if(!s.ok){
         if((s.error||'').indexOf('不存在')>=0&&tries<10)return;
-        clearInterval(timer);showError(s.error||'运行状态读取失败');return;
+        clearInterval(timer);state.pollTimer=null;showError(s.error||'运行状态读取失败');return;
       }
       var tasks=s.data.tasks||[];state.results={};
       tasks.forEach(function(t){state.results[t.platform]={status:t.status,message:t.error||t.receipt||''}});
       renderPlatformGrid();renderResultsTable(state.results,runId);
       var pending=tasks.some(function(t){return active.indexOf(t.status)>=0});
-      if(!pending||tries>120){clearInterval(timer);state.confirmed=true;renderStepper();loadRuns();loadPlatforms();
+      if(!pending||tries>120){clearInterval(timer);state.pollTimer=null;state.confirmed=true;renderStepper();loadRuns();loadPlatforms();
         log('一键发布已结束：'+runId,'ok');toast('一键发布已结束，请核对每个平台结果','success');}
-    },1500);}
+    },1500);
+    state.pollTimer=timer;}
 
   async function run(dryRun,force){if(!state.current){toast('请先选择文章','warn');return;}
+    cancelPolling();
     var btn=force?$('#btn-force'):$('#btn-draft');setBusy(btn,true,force?'重跑中…':'生成中…',force?'强制重跑':'生成草稿');
     log('开始处理（'+(dryRun?'dry-run':'真实')+(force?' · 强制重跑':'')+'）…');
     var r;
@@ -597,9 +603,11 @@ a{color:var(--brand)}
     $$('#runs .run-item').forEach(function(b){b.onclick=function(){restoreRun(b.dataset.id)}});}
 
   async function restoreRun(id){var s=await api('/api/status?runId='+encodeURIComponent(id));if(!s.ok){toast(s.error,'error');showError(s.error);return;}
+    cancelPolling();
     state.runId=id;state.results={};state.confirmed=false;
     (s.data.tasks||[]).forEach(function(t){state.results[t.platform]={status:t.status,message:t.error||t.receipt||''}});
-    renderPlatformGrid();renderStepper();$('#btn-publish').disabled=false;$('#btn-force').disabled=false;$('#run-mode').textContent='已恢复运行';$('#result-section').style.display='none';
+    var dryRun=!!(s.data.run&&s.data.run.dryRun);
+    renderPlatformGrid();renderStepper();$('#btn-publish').disabled=false;$('#btn-force').disabled=false;$('#run-mode').textContent=dryRun?'已恢复演练运行':'已恢复真实运行';$('#result-section').style.display='none';
     clearError();log('已恢复运行 '+id,'ok');toast('已恢复运行，可查看确认单或确认发布','success');closeSide();}
 
   async function showConfirmSheet(){if(!state.runId){toast('请先生成草稿或从历史恢复运行','warn');return false;}
