@@ -111,6 +111,8 @@ export interface RenderedPayload {
   summary: string;
   /** 封面本地路径（已按平台裁切/转换，如有） */
   coverPath?: string;
+  /** 需要放到正文之外的原文链接（公众号「阅读原文」） */
+  externalLink?: string;
   /** 标签 */
   tags: string[];
   /** 平台覆盖项合并后的结果 */

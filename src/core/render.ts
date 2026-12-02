@@ -1,6 +1,8 @@
+import path from 'node:path';
 import { unified } from 'unified';
 import remarkParse from 'remark-parse';
 import remarkGfm from 'remark-gfm';
+import remarkStringify from 'remark-stringify';
 import remarkRehype from 'remark-rehype';
 import rehypeRaw from 'rehype-raw';
 import rehypeStringify from 'rehype-stringify';
@@ -38,6 +40,7 @@ export async function renderHtml(
   assetUrls: Record<string, string>,
   assetHashMap: Map<string, string>,
   moveLinksOutside: boolean,
+  externalLinksOut?: string[],
 ): Promise<string> {
   const processor = unified()
     .use(remarkParse)
@@ -50,10 +53,13 @@ export async function renderHtml(
       });
 
       if (moveLinksOutside) {
-        visit(tree, 'link', (node: Link) => {
+        visit(tree, 'link', (node: Link, index, parent) => {
+          if (index === undefined || !parent) return;
           const children = node.children.map((c: { type: string; value?: string }) => c.value ?? '').join('');
-          node.url = '#';
-          node.children = [{ type: 'text', value: children } as Text];
+          externalLinksOut?.push(node.url);
+          (parent.children as unknown as Array<{ type: string; value?: string }>)[index] = {
+            type: 'text', value: children,
+          };
         });
       }
 
@@ -100,38 +106,58 @@ export async function renderHtml(
   return String(file);
 }
 
-/** 渲染为原生 Markdown（掘金/CSDN），替换素材 URL */
+/** 渲染为原生 Markdown（掘金/CSDN），在 AST 层替换素材 URL，代码块不参与公式替换 */
 export function renderMarkdown(
   article: Article,
   assetUrls: Record<string, string>,
   assetHashMap: Map<string, string>,
 ): string {
-  let body = article.body;
+  const processor = unified()
+    .use(remarkParse)
+    .use(remarkGfm)
+    .use(() => (tree: Root) => {
+      visit(tree, 'image', (node: Image) => {
+        if (/^https?:\/\//.test(node.url)) return;
+        const hash = assetHashMap.get(node.url);
+        if (hash && assetUrls[hash]) node.url = assetUrls[hash];
+      });
 
-  // 本地图片
-  body = body.replace(/!\[([^\]]*)\]\(([^)]+)\)/g, (match, alt: string, ref: string) => {
-    if (/^https?:\/\//.test(ref)) return match;
-    const hash = assetHashMap.get(ref);
-    if (hash && assetUrls[hash]) return `![${alt}](${assetUrls[hash]})`;
-    return match;
-  });
+      visit(tree, 'code', (node: Code) => {
+        if (node.lang?.toLowerCase() !== 'mermaid') return;
+        const hash = assetHashMap.get(assetRef('mermaid', normalizeSource(node.value)));
+        if (hash && assetUrls[hash]) {
+          const img: Image = { type: 'image', url: assetUrls[hash], alt: 'Mermaid 图' };
+          Object.assign(node, img, { type: 'image' });
+        }
+      });
 
-  // Mermaid 代码块
-  body = body.replace(/```mermaid\s*\n([\s\S]*?)```/g, (match, code: string) => {
-    const hash = assetHashMap.get(assetRef('mermaid', normalizeSource(code)));
-    if (hash && assetUrls[hash]) return `![Mermaid 图](${assetUrls[hash]})`;
-    return match;
-  });
+      visit(tree, 'text', (node: Text, index, parent) => {
+        if (!parent || index === undefined || !node.value.includes('$')) return;
+        const value = node.value;
+        const parts: Array<Text | Image> = [];
+        const re = new RegExp(MATH_RE.source, 'g');
+        let last = 0;
+        let m: RegExpExecArray | null;
+        while ((m = re.exec(value)) !== null) {
+          if (m.index > last) parts.push({ type: 'text', value: value.slice(last, m.index) } as Text);
+          const latex = normalizeSource(m[1] ?? m[2] ?? '');
+          const hash = assetHashMap.get(assetRef('math', latex));
+          if (hash && assetUrls[hash]) {
+            parts.push({ type: 'image', url: assetUrls[hash], alt: '公式' } as Image);
+          } else {
+            parts.push({ type: 'text', value: m[0] } as Text);
+          }
+          last = re.lastIndex;
+        }
+        if (parts.length === 0) return;
+        if (last < value.length) parts.push({ type: 'text', value: value.slice(last) } as Text);
+        (parent.children as unknown as Array<Text | Image>).splice(index, 1, ...parts);
+        return index + parts.length;
+      });
+    })
+    .use(remarkStringify);
 
-  // LaTeX 公式
-  body = body.replace(MATH_RE, (match, block: string | undefined, inline: string | undefined) => {
-    const latex = normalizeSource(block ?? inline ?? '');
-    const hash = assetHashMap.get(assetRef('math', latex));
-    if (hash && assetUrls[hash]) return `![公式](${assetUrls[hash]})`;
-    return match;
-  });
-
-  return body;
+  return String(processor.processSync(article.body));
 }
 
 /** 构造渲染载荷 */
@@ -148,6 +174,9 @@ export function buildPayload(
   const summary = typeof overrides.summary === 'string' ? overrides.summary : article.summary;
   const tags = Array.isArray(overrides.tags) ? overrides.tags as string[] : article.tags;
 
+  const coverPath = typeof overrides.cover === 'string' && overrides.cover
+    ? path.resolve(path.dirname(article.sourcePath), overrides.cover)
+    : undefined;
   const common = {
     platform,
     title,
@@ -156,16 +185,23 @@ export function buildPayload(
     overrides,
     assetHashes,
     rendererVersion: RENDERER_VERSION,
+    coverPath,
   };
 
   if (capabilities.markdown) {
     return { ...common, body: renderMarkdown(article, assetUrls, assetHashMap) };
   }
 
+  const externalLinks: string[] = [];
   return renderHtml(
     article,
     assetUrls,
     assetHashMap,
     capabilities.externalLinkOutsideBody,
-  ).then((body) => ({ ...common, body }));
+    externalLinks,
+  ).then((body) => ({
+    ...common,
+    body,
+    ...(externalLinks.length > 0 ? { externalLink: externalLinks[0] } : {}),
+  }));
 }
