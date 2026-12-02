@@ -68,6 +68,10 @@ export interface BrowserAdapterConfig {
   uploadInputSelectors?: string[];
   /** 上传结果 URL 特征；未配置时按常见图片扩展名判断 */
   uploadUrlPattern?: RegExp;
+  /** 「阅读原文」输入框选择器 */
+  externalLinkSelectors?: string[];
+  /** 封面上传控件选择器 */
+  coverInputSelectors?: string[];
 }
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -392,6 +396,22 @@ export class BrowserAdapter implements Adapter {
       if (this.cfg.summarySelectors && payload.summary) {
         const summaryLoc = await firstLocator(page, this.cfg.summarySelectors);
         if (summaryLoc) await summaryLoc.fill(payload.summary).catch(() => {});
+      }
+
+      // 阅读原文与封面：字段存在但控件缺失时必须显式失败，不能静默丢弃
+      if (payload.externalLink) {
+        const selectors = this.cfg.externalLinkSelectors ?? [];
+        if (!selectors.length) throw new Error(`${this.cfg.name} 未配置 externalLinkSelectors，无法写入阅读原文`);
+        const linkLoc = await firstLocator(page, selectors);
+        if (!linkLoc) throw new Error(`${this.cfg.name} 找不到阅读原文输入框（尝试：${selectors.join(', ')}）`);
+        await linkLoc.fill(payload.externalLink);
+      }
+      if (payload.coverPath) {
+        const selectors = this.cfg.coverInputSelectors ?? [];
+        if (!selectors.length) throw new Error(`${this.cfg.name} 未配置 coverInputSelectors，无法上传封面`);
+        const coverLoc = await firstLocator(page, selectors);
+        if (!coverLoc) throw new Error(`${this.cfg.name} 找不到封面上传控件（尝试：${selectors.join(', ')}）`);
+        await coverLoc.setInputFiles(payload.coverPath);
       }
 
       // 保存草稿

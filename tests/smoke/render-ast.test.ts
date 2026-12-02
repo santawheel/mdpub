@@ -48,6 +48,22 @@ describe('AST 渲染、外链与封面', () => {
     expect(payload.body).toContain('官方文档');
   });
 
+  it('多外链只移出第一条，强调文字保留为纯文本', async () => {
+    const payload = await buildPayload(
+      article('参见[**重要文档**](https://example.com/a)与[备用链接](https://example.com/b)。'),
+      'wechat',
+      { markdown: false, externalLinkOutsideBody: true },
+      {},
+      new Map(),
+      [],
+    ) as { body: string; externalLink?: string };
+
+    expect(payload.externalLink).toBe('https://example.com/a');
+    expect(payload.body).toContain('重要文档');
+    expect(payload.body).toContain('https://example.com/b');
+    expect(payload.body).not.toContain('href="#"');
+  });
+
   it('coverPath 从 article.cover 解析为绝对路径', async () => {
     const payload = await buildPayload(
       article('正文', 'assets/cover.png'),

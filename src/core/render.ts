@@ -27,6 +27,13 @@ export function mergeOverrides(article: Article, platform: PlatformId): Platform
 
 const MATH_RE = /\$\$([\s\S]+?)\$\$|\$([^$\n]+?)\$/g;
 
+function nodeText(node: unknown): string {
+  if (Array.isArray(node)) return node.map(nodeText).join('');
+  const value = node as { value?: string; children?: unknown[] };
+  if (typeof value.value === 'string') return value.value;
+  return (value.children ?? []).map(nodeText).join('');
+}
+
 /**
  * 渲染为 HTML（知乎/公众号/博客园）。
  * - 本地图片替换为平台图床 URL
@@ -52,13 +59,12 @@ export async function renderHtml(
         if (hash && assetUrls[hash]) node.url = assetUrls[hash];
       });
 
-      if (moveLinksOutside) {
+      if (moveLinksOutside && externalLinksOut) {
         visit(tree, 'link', (node: Link, index, parent) => {
-          if (index === undefined || !parent) return;
-          const children = node.children.map((c: { type: string; value?: string }) => c.value ?? '').join('');
-          externalLinksOut?.push(node.url);
+          if (index === undefined || !parent || externalLinksOut.length > 0) return;
+          externalLinksOut.push(node.url);
           (parent.children as unknown as Array<{ type: string; value?: string }>)[index] = {
-            type: 'text', value: children,
+            type: 'text', value: nodeText(node.children),
           };
         });
       }

@@ -40,6 +40,8 @@ const config: BrowserAdapterConfig = {
   confirmSelectors: ['button:has-text("确认")', 'button:has-text("确定")'],
   publishedTextHint: '发表成功',
   uploadInputSelectors: ['input[type=file]', '#upload input[type=file]'], // [待验证]
+  externalLinkSelectors: ['#source_url', 'input[placeholder*="原文"]'], // [待验证]
+  coverInputSelectors: ['#cover input[type=file]', '.cover input[type=file]'], // [待验证]
 };
 
 export const WECHAT_CONFIG = config;

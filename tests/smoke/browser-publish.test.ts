@@ -7,6 +7,8 @@ const harness = vi.hoisted(() => ({
   gotoUrl: 'https://juejin.cn/editor/drafts/new',
   afterClickUrl: 'https://juejin.cn/article/123',
   clicks: [] as string[],
+  fills: [] as Array<[string, string]>,
+  fileUploads: [] as Array<[string, string]>,
   bodyText: '草稿已保存',
 }));
 
@@ -39,7 +41,8 @@ vi.mock('playwright-core', () => ({
           harness.clicks.push(selector);
           if (selector === 'button:has-text("发布")') currentUrl = harness.afterClickUrl;
         },
-        fill: async () => {},
+        fill: async (value: string) => { harness.fills.push([selector, value]); },
+        setInputFiles: async (file: string) => { harness.fileUploads.push([selector, file]); },
         innerText: async () => harness.bodyText,
         waitFor: async () => {},
         boundingBox: async () => null,
@@ -100,6 +103,8 @@ describe('浏览器平台自动发表', () => {
     harness.gotoUrl = 'https://juejin.cn/editor/drafts/new';
     harness.afterClickUrl = 'https://juejin.cn/article/123';
     harness.clicks.length = 0;
+    harness.fills.length = 0;
+    harness.fileUploads.length = 0;
     harness.bodyText = '草稿已保存';
   });
 
@@ -153,6 +158,21 @@ describe('浏览器平台自动发表', () => {
     expect(overridden.publishedUrlPattern).toBeInstanceOf(RegExp);
     expect(overridden.publishedUrlPattern!.test('https://juejin.cn/success/9')).toBe(true);
     fs.rmSync(path.join(configDir, 'adapters.json'), { force: true });
+  });
+
+  it('公众号建草稿时填写阅读原文并上传封面', async () => {
+    const adapter = new WechatAdapter();
+    const cfg = adapter.getConfig();
+    const wechatPayload = {
+      ...payload, platform: 'wechat',
+      externalLink: 'https://example.com/source',
+      coverPath: '/tmp/articles/assets/cover.png',
+    } as RenderedPayload;
+
+    await adapter.createDraft(wechatPayload, {}, false);
+
+    expect(harness.fills).toContainEqual([cfg.externalLinkSelectors![0], 'https://example.com/source']);
+    expect(harness.fileUploads).toContainEqual([cfg.coverInputSelectors![0], '/tmp/articles/assets/cover.png']);
   });
 
   it('createDraft 返回真实草稿 URL', async () => {
