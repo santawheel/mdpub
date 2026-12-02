@@ -1,4 +1,4 @@
-import { describe, it, expect, vi } from 'vitest';
+import { describe, it, expect, vi, beforeAll } from 'vitest';
 import fs from 'node:fs';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
@@ -27,7 +27,7 @@ process.env.MDPUB_CREDENTIAL_STORE = 'file';
 let store: typeof import('../../src/store/db.js');
 
 describe('数据模型与 CAS 迁移', () => {
-  it('旧库缺列时自动补齐默认值', async () => {
+  beforeAll(async () => {
     fs.rmSync(tmp, { recursive: true, force: true });
     fs.mkdirSync(path.dirname(dbPath), { recursive: true });
     const old = new DatabaseSync(dbPath);
@@ -43,13 +43,22 @@ describe('数据模型与 CAS 迁移', () => {
         created_at TEXT NOT NULL, updated_at TEXT NOT NULL, UNIQUE(run_id, platform)
       );
     `);
+    old.prepare('INSERT INTO runs (id, article_path, article_hash, created_at, updated_at, status) VALUES (?, ?, ?, ?, ?, ?)')
+      .run('legacy-run', '/tmp/legacy.md', 'lh', '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z', 'planned');
+    old.prepare('INSERT INTO tasks (run_id, platform, status, created_at, updated_at) VALUES (?, ?, ?, ?, ?)')
+      .run('legacy-run', 'cnblogs', 'planned', '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z');
     old.close();
 
     store = await import('../../src/store/db.js');
     store.getDb();
+  });
+
+  it('旧库缺列时自动补齐默认值', () => {
     const db = new DatabaseSync(dbPath);
     const runCols = (db.prepare('PRAGMA table_info(runs)').all() as { name: string }[]).map((c) => c.name);
     const taskCols = (db.prepare('PRAGMA table_info(tasks)').all() as { name: string }[]).map((c) => c.name);
+    const legacyRun = db.prepare('SELECT dry_run, confirmed_at FROM runs WHERE id = ?').get('legacy-run') as { dry_run: number; confirmed_at: string | null };
+    const legacyTask = db.prepare('SELECT attempt, superseded, draft_url FROM tasks WHERE run_id = ?').get('legacy-run') as { attempt: number; superseded: number; draft_url: string | null };
     db.close();
 
     expect(runCols).toContain('dry_run');
@@ -57,14 +66,30 @@ describe('数据模型与 CAS 迁移', () => {
     expect(taskCols).toContain('attempt');
     expect(taskCols).toContain('superseded');
     expect(taskCols).toContain('draft_url');
+    expect(legacyRun.dry_run).toBe(0);
+    expect(legacyRun.confirmed_at).toBeNull();
+    expect(legacyTask.attempt).toBe(0);
+    expect(legacyTask.superseded).toBe(0);
+    expect(legacyTask.draft_url).toBeNull();
   });
 
-  it('transitionTask 只在状态匹配时更新', () => {
+  it('transitionTask 只在状态匹配时更新，且不回滚终态', () => {
     store.createRun('schema-r1', '/tmp/a.md', 'hash', ['cnblogs'], true);
     expect(store.transitionTask('schema-r1', 'cnblogs', 'planned', 'rendering')).toBe(true);
     expect(store.transitionTask('schema-r1', 'cnblogs', 'planned', 'drafted')).toBe(false);
+    expect(store.transitionTask('schema-r1', 'cnblogs', 'rendering', 'rendering')).toBe(false);
     expect(store.getTask('schema-r1', 'cnblogs')?.status).toBe('rendering');
     expect(store.getRun('schema-r1')?.dryRun).toBe(true);
+
+    store.createRun('schema-pub', '/tmp/pub.md', 'ph', ['zhihu'], false);
+    store.updateTask('schema-pub', 'zhihu', { status: 'rendering' });
+    store.updateTask('schema-pub', 'zhihu', { status: 'drafted' });
+    store.updateTask('schema-pub', 'zhihu', { status: 'awaiting_confirm' });
+    store.updateTask('schema-pub', 'zhihu', { status: 'publishing' });
+    store.updateTask('schema-pub', 'zhihu', { status: 'verifying' });
+    store.updateTask('schema-pub', 'zhihu', { status: 'published' });
+    expect(store.transitionTask('schema-pub', 'zhihu', 'published', 'planned')).toBe(false);
+    expect(store.getTask('schema-pub', 'zhihu')?.status).toBe('published');
   });
 
   it('getActiveTasksByArticle 按文章路径找出未完结任务', () => {

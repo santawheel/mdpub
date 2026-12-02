@@ -245,6 +245,7 @@ export function transitionTask(
   to: TaskStatus,
   fields: TaskUpdate = {},
 ): boolean {
+  if (from === 'published' || from === to) return false;
   const merged: TaskUpdate = { ...fields, status: to };
   const assignments: string[] = [];
   const values: unknown[] = [];
