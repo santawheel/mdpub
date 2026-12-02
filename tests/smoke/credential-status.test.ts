@@ -20,11 +20,14 @@ describe('凭据损坏状态', () => {
     fs.writeFileSync(credPath, '{not json', 'utf8');
 
     const credentials = await import('../../src/auth/credentials.js');
-    credentials.loadCredentials();
     const status = credentials.getCredentialStatus();
 
     expect(status.corrupted).toBe(true);
     expect(status.message).toContain('凭据损坏');
+
+    credentials.saveCredentials({});
+    const repaired = credentials.getCredentialStatus();
+    expect(repaired.corrupted).toBe(false);
     fs.rmSync(credPath, { force: true });
   });
 });

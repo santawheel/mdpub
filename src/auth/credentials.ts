@@ -77,6 +77,7 @@ export function loadCredentials(): CredentialMap {
 }
 
 export function getCredentialStatus(): { corrupted: boolean; message?: string } {
+  loadCredentials();
   return credentialError ? { corrupted: true, message: credentialError } : { corrupted: false };
 }
 
@@ -98,6 +99,7 @@ export function saveCredentials(creds: CredentialMap): void {
   };
   fs.mkdirSync(path.dirname(CREDENTIALS_PATH), { recursive: true });
   fs.writeFileSync(CREDENTIALS_PATH, JSON.stringify(store, null, 2), { encoding: 'utf8', mode: 0o600 });
+  credentialError = null;
 }
 
 export function setCredential(platform: PlatformId, values: Record<string, string>): void {
