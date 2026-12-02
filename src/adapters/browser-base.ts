@@ -64,6 +64,8 @@ export interface BrowserAdapterConfig {
   publishedUrlPattern?: RegExp;
   /** 发布成功的页面文本特征 */
   publishedTextHint?: string;
+  /** 编辑器文件上传控件选择器 */
+  uploadInputSelectors?: string[];
 }
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -242,9 +244,50 @@ export class BrowserAdapter implements Adapter {
     return null;
   }
 
-  async uploadAssets(_assets: Asset[], _article: Article): Promise<Record<string, string>> {
-    // 浏览器平台不预上传素材：正文里的图片引用由渲染层处理（data URI / 平台粘贴时转存）
-    return {};
+  async uploadAssets(assets: Asset[], _article: Article): Promise<Record<string, string>> {
+    if (assets.length === 0) return {};
+    const selectors = this.cfg.uploadInputSelectors ?? [];
+    if (!selectors.length) {
+      throw new Error(`${this.cfg.name} 未配置 uploadInputSelectors，无法上传素材`);
+    }
+    const cred = getCredential(this.cfg.platform);
+    if (!cred?.storageState) throw new Error(`${this.cfg.name} 未登录，无法上传素材`);
+    const chromePath = findChromePath();
+    if (!chromePath) throw new Error('未找到本机 Chrome/Chromium，无法上传素材');
+    const pw = await import('playwright-core');
+    const browser = await pw.chromium.launch({
+      executablePath: chromePath, headless: true,
+      args: ['--no-first-run', '--no-default-browser-check'],
+    });
+    try {
+      const context = await browser.newContext({ storageState: JSON.parse(cred.storageState) });
+      const page = await context.newPage();
+      await page.goto(this.cfg.editorUrl, { waitUntil: 'domcontentloaded', timeout: 60000 });
+      const input = await firstLocator(page, selectors);
+      if (!input) {
+        throw new Error(`${this.cfg.name} 找不到素材上传控件（尝试：${selectors.join(', ')}）`);
+      }
+      const result: Record<string, string> = {};
+      const failures: string[] = [];
+      for (const asset of assets) {
+        try {
+          const responsePromise = page.waitForResponse((resp) => /^https?:/.test(resp.url()), { timeout: 30000 });
+          await input.setInputFiles(asset.localPath);
+          const response = await responsePromise;
+          const url = response.url();
+          if (!url) throw new Error('未捕获上传后的 URL');
+          result[asset.hash] = url;
+        } catch (e) {
+          failures.push(`${asset.hash}：${(e as Error).message}`);
+        }
+      }
+      if (failures.length > 0) {
+        throw new Error(`${this.cfg.name} 素材上传失败：${failures.join('；')}`);
+      }
+      return result;
+    } finally {
+      await browser.close().catch(() => {});
+    }
   }
 
   async createDraft(payload: RenderedPayload, _assetUrls: Record<string, string>, dryRun: boolean): Promise<DraftRef> {

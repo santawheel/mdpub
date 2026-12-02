@@ -34,6 +34,7 @@ const config: BrowserAdapterConfig = {
   publishSelectors: ['button:has-text("发布")', 'button:has-text("发表")'],
   publishedUrlPattern: /zhuanlan\.zhihu\.com\/p\/\d+/,
   publishedTextHint: '发布成功',
+  uploadInputSelectors: ['input[type=file]', '.UploadPicture input[type=file]'], // [待验证]
 };
 
 export const ZHIHU_CONFIG = config;

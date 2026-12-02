@@ -42,6 +42,16 @@ export async function prerenderMermaid(asset: Asset): Promise<{ ok: boolean; mes
 }
 
 /** dry-run 用本地文件生成 data URI，保证预览能看到真实图且不发网络请求 */
+export function findOversizedAssets(assets: Asset[]): Asset[] {
+  return assets.filter((asset) => {
+    try {
+      return fs.statSync(asset.localPath).size > 2 * 1024 * 1024;
+    } catch {
+      return true;
+    }
+  });
+}
+
 export function localAssetUrls(assets: Asset[]): Record<string, string> {
   const result: Record<string, string> = {};
   for (const asset of assets) {

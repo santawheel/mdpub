@@ -35,6 +35,7 @@ const config: BrowserAdapterConfig = {
   publishSelectors: ['button:has-text("发布")', 'button:has-text("发布文章")'],
   publishedUrlPattern: /juejin\.cn\/article\/\d+/,
   publishedTextHint: '发布成功',
+  uploadInputSelectors: ['input[type=file]', '.upload-wrapper input[type=file]'], // [待验证]
 };
 
 // 导出配置供测试检查选择器集中管理

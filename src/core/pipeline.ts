@@ -7,6 +7,7 @@ import { buildPayload } from './render.js';
 import { collectAssets } from '../assets/collect.js';
 import {
   resolveAssetUrls, needsPrerender, prerenderMath, prerenderMermaid, localAssetUrls,
+  findOversizedAssets,
 } from '../assets/prerender.js';
 import { getAdapter } from '../adapters/index.js';
 import {
@@ -158,6 +159,13 @@ async function runPipelineInner(article: Article, options: RunOptions): Promise<
       const platformAssets: Asset[] = manifest.assets.filter((a) =>
         a.kind === 'image' || needsPrerender(a, adapter.capabilities),
       );
+
+      if (!options.dryRun) {
+        const oversized = findOversizedAssets(platformAssets);
+        if (oversized.length > 0) {
+          throw new Error(`素材超过 2MB，真实模式拒绝发布：${oversized.map((a) => a.hash).join('、')}`);
+        }
+      }
 
       // 素材：dry-run 用本地 data URI 内联（不发网络）；真实模式才上传并走跨 run 缓存
       const assetUrls = options.dryRun

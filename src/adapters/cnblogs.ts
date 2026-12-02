@@ -163,6 +163,7 @@ export class CnblogsAdapter implements Adapter {
     if (!client || assets.length === 0) return {};
     const cred = getCredential('cnblogs')!;
     const result: Record<string, string> = {};
+    const failures: string[] = [];
     for (const asset of assets) {
       try {
         const fs = await import('node:fs');
@@ -172,10 +173,14 @@ export class CnblogsAdapter implements Adapter {
           { name: `${asset.hash}.${extOf(asset.mimeType)}`, type: asset.mimeType, bits: data },
         ]);
         const url = xml.match(/<string>([\s\S]*?)<\/string>/)?.[1];
-        if (url) result[asset.hash] = url;
-      } catch {
-        // 单个素材上传失败不中断，留 URL 为原引用
+        if (!url) throw new Error('响应中未返回图片 URL');
+        result[asset.hash] = url;
+      } catch (e) {
+        failures.push(`${asset.hash}：${(e as Error).message}`);
       }
+    }
+    if (failures.length > 0) {
+      throw new Error(`博客园素材上传失败：${failures.join('；')}`);
     }
     return result;
   }

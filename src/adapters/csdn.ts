@@ -38,6 +38,7 @@ const config: BrowserAdapterConfig = {
   publishSelectors: ['button:has-text("发布文章")', 'button:has-text("发布")'],
   publishedUrlPattern: /blog\.csdn\.net\/.*\/article\/details\/\d+/,
   publishedTextHint: '发布成功',
+  uploadInputSelectors: ['input[type=file]', '.el-upload input[type=file]'], // [待验证]
 };
 
 export const CSDN_CONFIG = config;
