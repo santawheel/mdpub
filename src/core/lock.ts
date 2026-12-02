@@ -15,6 +15,10 @@ function lockFile(articlePath: string): string {
   return path.join(LOCK_DIR, `${key}.lock`);
 }
 
+function writeLockStamp(file: string): void {
+  fs.writeFileSync(file, `pid=${process.pid} at=${new Date().toISOString()}`);
+}
+
 export async function withArticleLock<T>(articlePath: string, fn: () => Promise<T>): Promise<T> {
   fs.mkdirSync(LOCK_DIR, { recursive: true });
   const file = lockFile(articlePath);
@@ -44,10 +48,16 @@ export async function withArticleLock<T>(articlePath: string, fn: () => Promise<
     fd = acquire();
   }
 
+  let heartbeat: ReturnType<typeof setInterval> | undefined;
   try {
-    fs.writeFileSync(fd, `pid=${process.pid} at=${new Date().toISOString()}`);
+    writeLockStamp(file);
+    heartbeat = setInterval(() => {
+      try { writeLockStamp(file); } catch { /* 锁文件已被清理 */ }
+    }, 60 * 1000);
+    heartbeat.unref?.();
     return await fn();
   } finally {
+    if (heartbeat) clearInterval(heartbeat);
     try { fs.closeSync(fd); } catch { /* ignore */ }
     try { fs.unlinkSync(file); } catch { /* ignore */ }
   }

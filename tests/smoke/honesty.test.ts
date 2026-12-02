@@ -19,6 +19,7 @@ const { credPath, mocks } = vi.hoisted(() => ({
 
 vi.mock('../../src/core/paths.js', () => ({
   CREDENTIALS_PATH: credPath,
+  DATA_DIR: `/tmp/mdpub-honesty-data-${process.pid}`,
 }));
 
 vi.mock('../../src/store/db.js', () => ({

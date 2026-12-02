@@ -1,57 +1,141 @@
-import type { PlatformId } from './types.js';
+import type { PlatformId, RunRecord } from './types.js';
 import { getRun, getTask, updateTask, updateRunStatus } from '../store/db.js';
 import { getAdapter } from '../adapters/index.js';
 import { parseArticle, writeBackPublished } from './frontmatter.js';
+import { withArticleLock } from './lock.js';
+
+export interface ConfirmSummary {
+  published: number;
+  manualRequired: number;
+  failed: number;
+  skipped: number;
+  dryrun: number;
+}
 
 export interface ConfirmResult {
   ok: boolean;
   error?: string;
   results: Record<string, { status: string; message: string; url?: string }>;
+  summary: ConfirmSummary;
+  allSucceeded: boolean;
+}
+
+type PlatformResult = ConfirmResult['results'][string];
+
+function summarize(results: ConfirmResult['results']): ConfirmSummary {
+  const summary: ConfirmSummary = {
+    published: 0,
+    manualRequired: 0,
+    failed: 0,
+    skipped: 0,
+    dryrun: 0,
+  };
+  for (const result of Object.values(results)) {
+    if (result.status === 'manual-required') summary.manualRequired++;
+    else if (result.status === 'dryrun') summary.dryrun++;
+    else if (result.status in summary) {
+      summary[result.status as keyof ConfirmSummary]++;
+    }
+  }
+  return summary;
+}
+
+function allSucceeded(summary: ConfirmSummary): boolean {
+  return summary.failed === 0
+    && summary.skipped === 0
+    && summary.manualRequired === 0
+    && summary.published + summary.dryrun > 0;
+}
+
+function storedResult(task: ReturnType<typeof getTask>): PlatformResult | null {
+  if (!task?.receipt) return null;
+  try {
+    const parsed = JSON.parse(task.receipt) as PlatformResult;
+    return parsed && typeof parsed.status === 'string' ? parsed : null;
+  } catch {
+    return null;
+  }
 }
 
 /**
  * 两阶段发布的第二阶段。三入口（CLI / Web / MCP）共用此实现。
- * - dryRun：只返回将执行的动作，不改动 DB 状态，避免「返回 dryrun 但 DB 标 failed」的矛盾。
- * - 真实发表：publish → verify → 落库，成功后把回执写回 frontmatter。
- * - 公众号永远跳过（最后一步人工）。
+ * - 整段持文章锁，配合 task 上的 CAS 状态迁移保证幂等。
+ * - dryRun 只返回动作预览；演练 run 永不真实确认。
+ * - 只有适配器返回 published 且回读成功才落 published；其余如实返回。
  */
 export async function confirmRun(
   runId: string,
   platforms: PlatformId[],
   dryRun: boolean,
 ): Promise<ConfirmResult> {
-  if (!runId) return { ok: false, error: '缺少 runId', results: {} };
+  if (!runId) {
+    return { ok: false, error: '缺少 runId', results: {}, summary: summarize({}), allSucceeded: false };
+  }
   const run = getRun(runId);
-  if (!run) return { ok: false, error: '运行不存在', results: {} };
-  if (platforms.length === 0) return { ok: false, error: '未指定平台', results: {} };
+  if (!run) {
+    return { ok: false, error: '运行不存在', results: {}, summary: summarize({}), allSucceeded: false };
+  }
+  if (platforms.length === 0) {
+    return { ok: false, error: '未指定平台', results: {}, summary: summarize({}), allSucceeded: false };
+  }
+  if (run.dryRun && !dryRun) {
+    return {
+      ok: false,
+      error: '演练运行不能真实确认，请用真实模式重新生成草稿',
+      results: {},
+      summary: summarize({}),
+      allSucceeded: false,
+    };
+  }
 
+  return withArticleLock(run.articlePath, () => confirmRunInner(run, runId, platforms, dryRun));
+}
+
+async function confirmRunInner(
+  run: RunRecord,
+  runId: string,
+  platforms: PlatformId[],
+  dryRun: boolean,
+): Promise<ConfirmResult> {
   const results: ConfirmResult['results'] = {};
 
-  for (const platform of platforms) {
-    if (platform === 'wechat') {
-      results[platform] = { status: 'skipped', message: '公众号需到后台人工发表' };
-      continue;
+  const finish = (platform: PlatformId, result: PlatformResult): void => {
+    results[platform] = result;
+    const task = getTask(runId, platform);
+    if (task) {
+      updateTask(runId, platform, { receipt: JSON.stringify(result) });
     }
+  };
+
+  for (const platform of platforms) {
+    const task = getTask(runId, platform);
+    if (task?.status === 'published' || task?.status === 'manual-required') {
+      const previous = storedResult(task);
+      if (previous) {
+        finish(platform, previous);
+        continue;
+      }
+    }
+
     const adapter = getAdapter(platform);
     if (!adapter) {
-      results[platform] = { status: 'skipped', message: '适配器尚未实现' };
+      finish(platform, { status: 'skipped', message: '适配器尚未实现' });
       continue;
     }
-    const task = getTask(runId, platform);
     if (!task?.draftId) {
-      results[platform] = { status: 'skipped', message: '该平台无可用草稿，跳过' };
+      finish(platform, { status: 'skipped', message: '该平台无可用草稿，跳过' });
       continue;
     }
     if (!adapter.publish) {
-      results[platform] = { status: 'skipped', message: '该适配器不支持自动发表' };
+      finish(platform, { status: 'skipped', message: '该适配器不支持自动发表' });
       continue;
     }
 
     if (dryRun) {
-      results[platform] = {
+      finish(platform, {
         status: 'dryrun',
         message: `演练：将对草稿 ${task.draftId} 执行发表（状态未改动）`,
-      };
+      });
       continue;
     }
 
@@ -59,24 +143,21 @@ export async function confirmRun(
       updateTask(runId, platform, { status: 'publishing' });
       const publishResult = await adapter.publish({ id: task.draftId, platform, dryRun: false });
 
-      // 草稿型平台（掘金/CSDN/知乎）只把内容存进草稿箱，发表需人工。
-      // 不能因为 verify.ok 就标 published——那会伪造回执、还会把任务锁成"已发布"。
       if (publishResult.status === 'manual-required') {
         updateTask(runId, platform, {
           status: 'manual-required',
           postId: publishResult.id,
           error: undefined,
         });
-        results[platform] = {
+        finish(platform, {
           status: 'manual-required',
           message: `草稿已存入 ${platform} 后台，请人工核对后发表（工具不会标记为已发布）`,
-        };
+        });
         continue;
       }
 
       updateTask(runId, platform, { status: 'verifying' });
       const verify = await adapter.verify(publishResult);
-      // 只有适配器明确返回 published 且回读成功，才算真正发表
       const reallyPublished = publishResult.status === 'published' && verify.ok;
       updateTask(runId, platform, {
         status: reallyPublished ? 'published' : 'failed',
@@ -84,20 +165,19 @@ export async function confirmRun(
         url: verify.url,
         error: reallyPublished ? undefined : verify.message,
       });
-      results[platform] = {
+      finish(platform, {
         status: reallyPublished ? 'published' : 'failed',
         message: verify.message,
         url: verify.url,
-      };
+      });
     } catch (e) {
       const msg = (e as Error).message;
       updateTask(runId, platform, { status: 'failed', error: msg });
-      results[platform] = { status: 'failed', message: msg };
+      finish(platform, { status: 'failed', message: msg });
     }
   }
 
   if (!dryRun) {
-    // 只把「真正发表」的回执写回源 md；草稿型平台不写，避免虚假台账
     try {
       const { article } = parseArticle(run.articlePath);
       let changed = false;
@@ -117,15 +197,15 @@ export async function confirmRun(
     } catch {
       // 回写失败不影响发布结果
     }
-    // run 状态同样要诚实：只有真的发表了才标 published
+
     const statuses = Object.values(results).map((r) => r.status);
     if (statuses.includes('published')) {
       updateRunStatus(runId, 'published');
     } else if (statuses.includes('manual-required')) {
       updateRunStatus(runId, 'awaiting_confirm', '草稿已就绪，需到平台后台人工发表');
     }
-    // 全部失败/跳过时保持原状态，不谎报成功
   }
 
-  return { ok: true, results };
+  const summary = summarize(results);
+  return { ok: true, results, summary, allSucceeded: allSucceeded(summary) };
 }
