@@ -21,6 +21,7 @@ import { withArticleLock } from './lock.js';
 export interface RunOptions {
   dryRun: boolean;
   force: boolean;
+  runId?: string;
   platforms: PlatformId[];
 }
 
@@ -32,7 +33,7 @@ export interface RunResult {
 }
 
 /** 生成 runId：时间 + 文章哈希短码 + 随机后缀（避免同分钟内重复运行碰撞） */
-function makeRunId(hash: string): string {
+export function makeRunId(hash: string): string {
   const d = new Date();
   const stamp = `${String(d.getFullYear()).slice(2)}${String(d.getMonth() + 1).padStart(2, '0')}${String(d.getDate()).padStart(2, '0')}_${String(d.getHours()).padStart(2, '0')}${String(d.getMinutes()).padStart(2, '0')}${String(d.getSeconds()).padStart(2, '0')}`;
   const random = crypto.randomBytes(2).toString('hex');
@@ -49,7 +50,7 @@ async function runPipelineInner(article: Article, options: RunOptions): Promise<
     throw new Error('未指定平台：至少选择一个平台');
   }
   const hash = articleHash(article);
-  const runId = makeRunId(hash);
+  const runId = options.runId ?? makeRunId(hash);
 
   createRun(runId, article.sourcePath, hash, options.platforms, options.dryRun);
   updateRunStatus(runId, 'rendering');

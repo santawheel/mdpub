@@ -17,12 +17,13 @@ export interface PublishAllResult {
 export async function publishAll(
   article: Article,
   platforms: PlatformId[],
-  options: { force?: boolean } = {},
+  options: { force?: boolean; runId?: string } = {},
 ): Promise<PublishAllResult> {
   const run = await runPipeline(article, {
     platforms,
     dryRun: false,
     force: options.force ?? false,
+    ...(options.runId ? { runId: options.runId } : {}),
   });
   const confirm = await confirmRun(run.runId, platforms, false);
   return {

@@ -4,7 +4,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { parseArticle } from '../core/frontmatter.js';
 import { resolveArticlePath, ARTICLES_DIR } from '../core/paths.js';
-import { runPipeline } from '../core/pipeline.js';
+import { runPipeline, makeRunId } from '../core/pipeline.js';
+import { publishAll } from '../core/publish.js';
 import { confirmRun } from '../core/confirm.js';
 import { loadManifest, manifestToViewModel } from '../core/manifest.js';
 import { getRun, getTasks } from '../store/db.js';
@@ -281,9 +282,60 @@ export class WebServer {
       return { ok: true, data: { run, tasks: getTasks(runId) } };
     }
 
+    // 一键发布：先返回 runId，后台真实跑草稿并确认，前端轮询 /api/status
+    if (pathname === '/api/publish' && req.method === 'POST') {
+      const body = await readJson<{ name?: string; platforms?: PlatformId[]; force?: boolean }>(req);
+      if (!body.name || typeof body.name !== 'string') return { ok: false, error: '缺少 name 参数' };
+      const platforms = body.platforms ?? [];
+      if (platforms.length === 0) return { ok: false, error: '未指定平台' };
+      const { article } = parseArticle(resolveArticlePath(body.name));
+      const runId = makeRunId('web');
+      this.activeTasks++;
+      void publishAll(article, platforms, { force: body.force ?? false, runId })
+        .catch((e) => console.error(`[mdpub] 一键发布失败 ${runId}：${(e as Error).message}`))
+        .finally(() => { this.activeTasks--; });
+      return { ok: true, data: { runId } };
+    }
+
+    // 自检：各平台选择器命中与鉴权状态
+    if (pathname === '/api/doctor' && req.method === 'POST') {
+      const body = await readJson<{ platforms?: PlatformId[] }>(req);
+      const targets = body.platforms?.length ? body.platforms : ALL_PLATFORMS;
+      const data = [];
+      for (const p of targets) {
+        const adapter = getAdapter(p);
+        const auth = await platformAuthStatus(p);
+        const selfCheck = (adapter as unknown as {
+          selfCheck?: () => Promise<{ ok: boolean; url: string; matched: Record<string, string[]>; missing: string[] }>;
+        }).selfCheck;
+        const check = selfCheck
+          ? await selfCheck.call(adapter)
+          : { ok: false, url: '', matched: {}, missing: ['适配器不支持自检'] };
+        data.push({
+          platform: p,
+          ok: check.ok && auth.authStatus === 'valid',
+          url: check.url,
+          matched: check.matched,
+          missing: check.missing,
+          authStatus: auth.authStatus,
+          message: auth.message,
+          recovery: auth.recovery,
+        });
+      }
+      return { ok: true, data };
+    }
+
     // 确认发布（两阶段）：与 CLI / MCP 共用 core 实现
     if (pathname === '/api/confirm' && req.method === 'POST') {
       const body = await readJson<{ runId?: string; platforms?: PlatformId[]; dryRun?: boolean }>(req);
+      const run = getRun(body.runId ?? '');
+      if (run?.dryRun && body.dryRun === false) {
+        return {
+          ok: false,
+          error: '演练运行不能真实确认，请用真实模式重新生成草稿',
+          status: 400,
+        };
+      }
       this.activeTasks++;
       try {
         const result = await confirmRun(body.runId ?? '', body.platforms ?? [], body.dryRun !== false);
@@ -368,7 +420,16 @@ export class WebServer {
 function readJson<T>(req: http.IncomingMessage): Promise<T> {
   return new Promise((resolve, reject) => {
     let data = '';
-    req.on('data', (chunk) => { data += chunk; });
+    let size = 0;
+    req.on('data', (chunk) => {
+      size += chunk.length;
+      if (size > 1024 * 1024) {
+        reject(new Error('请求体超过 1MB 限制'));
+        req.destroy();
+        return;
+      }
+      data += chunk;
+    });
     req.on('end', () => {
       try {
         resolve(JSON.parse(data || '{}') as T);
