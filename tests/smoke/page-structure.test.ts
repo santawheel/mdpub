@@ -20,6 +20,7 @@ describe('Web UI 接线结构', () => {
     expect(html).toContain("'/api/publish'");
     expect(html).toContain("'/api/doctor'");
     expect(html).toContain("'/api/status?runId='");
+    expect(html).toContain("'/api/credential'");
     expect(html).toContain("method:'DELETE'");
   });
 
