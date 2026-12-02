@@ -94,6 +94,16 @@ export function getDb(): DatabaseSyncType {
     CREATE INDEX IF NOT EXISTS idx_tasks_run ON tasks(run_id);
     CREATE INDEX IF NOT EXISTS idx_logs_run ON logs(run_id);
   `);
+
+  const hasColumn = (table: string, column: string): boolean => {
+    const rows = db!.prepare(`PRAGMA table_info(${table})`).all() as { name: string }[];
+    return rows.some((row) => row.name === column);
+  };
+  if (!hasColumn('runs', 'dry_run')) db!.exec('ALTER TABLE runs ADD COLUMN dry_run INTEGER NOT NULL DEFAULT 0');
+  if (!hasColumn('runs', 'confirmed_at')) db!.exec('ALTER TABLE runs ADD COLUMN confirmed_at TEXT');
+  if (!hasColumn('tasks', 'attempt')) db!.exec('ALTER TABLE tasks ADD COLUMN attempt INTEGER NOT NULL DEFAULT 0');
+  if (!hasColumn('tasks', 'superseded')) db!.exec('ALTER TABLE tasks ADD COLUMN superseded INTEGER NOT NULL DEFAULT 0');
+  if (!hasColumn('tasks', 'draft_url')) db!.exec('ALTER TABLE tasks ADD COLUMN draft_url TEXT');
   return db;
 }
 
@@ -105,19 +115,20 @@ export function createRun(
   articlePath: string,
   articleHash: string,
   platforms: PlatformId[],
+  dryRun = false,
 ): void {
   const database = getDb();
   const ts = now();
   const insertRun = database.prepare(`
-    INSERT INTO runs (id, article_path, article_hash, created_at, updated_at, status)
-    VALUES (?, ?, ?, ?, ?, 'planned')
+    INSERT INTO runs (id, article_path, article_hash, created_at, updated_at, status, dry_run)
+    VALUES (?, ?, ?, ?, ?, 'planned', ?)
   `);
   const insertTask = database.prepare(`
     INSERT INTO tasks (run_id, platform, status, created_at, updated_at)
     VALUES (?, ?, 'planned', ?, ?)
   `);
   transaction(() => {
-    insertRun.run(runId, articlePath, articleHash, ts, ts);
+    insertRun.run(runId, articlePath, articleHash, ts, ts, dryRun ? 1 : 0);
     for (const p of platforms) insertTask.run(runId, p, ts, ts);
   });
 }
@@ -133,6 +144,8 @@ export function getRun(runId: string): RunRecord | undefined {
     updatedAt: row.updated_at as string,
     status: row.status as string,
     note: row.note as string | undefined,
+    dryRun: Number(row.dry_run ?? 0) === 1,
+    confirmedAt: row.confirmed_at as string | undefined,
   };
 }
 
@@ -148,12 +161,15 @@ function rowToTask(row: Record<string, unknown>): TaskRecord {
     platform: row.platform as PlatformId,
     status: row.status as TaskStatus,
     draftId: row.draft_id as string | undefined,
+    draftUrl: row.draft_url as string | undefined,
     postId: row.post_id as string | undefined,
     url: row.url as string | undefined,
     error: row.error as string | undefined,
     receipt: row.receipt as string | undefined,
     adapterVersion: row.adapter_version as string | undefined,
     rendererVersion: row.renderer_version as string | undefined,
+    attempt: Number(row.attempt ?? 0),
+    superseded: Number(row.superseded ?? 0) === 1,
     createdAt: row.created_at as string,
     updatedAt: row.updated_at as string,
   };
@@ -173,13 +189,30 @@ export function getTask(runId: string, platform: PlatformId): TaskRecord | undef
 export interface TaskUpdate {
   status?: TaskStatus;
   draftId?: string;
+  draftUrl?: string;
   postId?: string;
   url?: string;
   error?: string;
   receipt?: string;
   adapterVersion?: string;
   rendererVersion?: string;
+  attempt?: number;
+  superseded?: boolean;
 }
+
+const TASK_COLUMNS: Record<keyof TaskUpdate, string> = {
+  status: 'status',
+  draftId: 'draft_id',
+  draftUrl: 'draft_url',
+  postId: 'post_id',
+  url: 'url',
+  error: 'error',
+  receipt: 'receipt',
+  adapterVersion: 'adapter_version',
+  rendererVersion: 'renderer_version',
+  attempt: 'attempt',
+  superseded: 'superseded',
+};
 
 export function updateTask(runId: string, platform: PlatformId, update: TaskUpdate): void {
   if (update.status) {
@@ -189,21 +222,12 @@ export function updateTask(runId: string, platform: PlatformId, update: TaskUpda
   }
   const fields: string[] = [];
   const values: unknown[] = [];
-  const map: Record<keyof TaskUpdate, string> = {
-    status: 'status',
-    draftId: 'draft_id',
-    postId: 'post_id',
-    url: 'url',
-    error: 'error',
-    receipt: 'receipt',
-    adapterVersion: 'adapter_version',
-    rendererVersion: 'renderer_version',
-  };
-  for (const [key, column] of Object.entries(map)) {
-    const value = update[key as keyof TaskUpdate];
+  for (const [key, column] of Object.entries(TASK_COLUMNS)) {
+    const keyName = key as keyof TaskUpdate;
+    const value = update[keyName];
     if (value !== undefined) {
       fields.push(`${column} = ?`);
-      values.push(value);
+      values.push(keyName === 'superseded' ? (value ? 1 : 0) : value);
     }
   }
   if (fields.length === 0) return;
@@ -211,6 +235,43 @@ export function updateTask(runId: string, platform: PlatformId, update: TaskUpda
   values.push(now(), runId, platform);
   getDb().prepare(`UPDATE tasks SET ${fields.join(', ')} WHERE run_id = ? AND platform = ?`)
     .run(...(values as Parameters<ReturnType<DatabaseSyncType['prepare']>['run']>));
+}
+
+/** 比较并交换：只有当前状态等于 from 时才写入，返回是否命中 */
+export function transitionTask(
+  runId: string,
+  platform: PlatformId,
+  from: TaskStatus,
+  to: TaskStatus,
+  fields: TaskUpdate = {},
+): boolean {
+  const merged: TaskUpdate = { ...fields, status: to };
+  const assignments: string[] = [];
+  const values: unknown[] = [];
+  for (const [key, column] of Object.entries(TASK_COLUMNS)) {
+    const keyName = key as keyof TaskUpdate;
+    const value = merged[keyName];
+    if (value !== undefined) {
+      assignments.push(`${column} = ?`);
+      values.push(keyName === 'superseded' ? (value ? 1 : 0) : value);
+    }
+  }
+  assignments.push('updated_at = ?');
+  values.push(now(), runId, platform, from);
+  const info = getDb().prepare(
+    `UPDATE tasks SET ${assignments.join(', ')} WHERE run_id = ? AND platform = ? AND status = ?`,
+  ).run(...(values as Parameters<ReturnType<DatabaseSyncType['prepare']>['run']>));
+  return Number(info.changes ?? 0) > 0;
+}
+
+/** 同一篇文章尚未完结的任务，用于跨 run 锁定判断 */
+export function getActiveTasksByArticle(articlePath: string): TaskRecord[] {
+  const rows = getDb().prepare(`
+    SELECT t.* FROM tasks t JOIN runs r ON r.id = t.run_id
+    WHERE r.article_path = ? AND t.status IN ('drafted', 'awaiting_confirm', 'publishing')
+    ORDER BY t.id
+  `).all(articlePath) as Record<string, unknown>[];
+  return rows.map(rowToTask);
 }
 
 /** 资产缓存：命中返回本地路径 */

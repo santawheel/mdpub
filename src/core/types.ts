@@ -162,6 +162,8 @@ export interface RunRecord {
   updatedAt: string;
   status: string;
   note?: string;
+  dryRun: boolean;
+  confirmedAt?: string;
 }
 
 /** 数据库行：task（每个平台一条） */
@@ -171,12 +173,15 @@ export interface TaskRecord {
   platform: PlatformId;
   status: TaskStatus;
   draftId?: string;
+  draftUrl?: string;
   postId?: string;
   url?: string;
   error?: string;
   receipt?: string;
   adapterVersion?: string;
   rendererVersion?: string;
+  attempt: number;
+  superseded: boolean;
   createdAt: string;
   updatedAt: string;
 }
@@ -239,6 +244,7 @@ export interface DraftRef {
   id: string;
   platform: PlatformId;
   dryRun: boolean;
+  url?: string;
   note?: string;
 }
 
