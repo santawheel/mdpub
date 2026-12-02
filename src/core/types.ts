@@ -151,6 +151,7 @@ export const LOCKED_STATUSES: TaskStatus[] = [
   'drafted',
   'awaiting_confirm',
   'publishing',
+  'verifying',
   'published',
   'manual-required',
 ];

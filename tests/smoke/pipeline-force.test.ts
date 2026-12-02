@@ -38,6 +38,24 @@ function seedActiveRun(): string {
   return id;
 }
 
+function separateArticle(name: string): string {
+  const file = path.join(path.dirname(articlePath), `${name}.md`);
+  fs.writeFileSync(file, '---\ntitle: Force 测试文章\n---\n\n正文。\n', 'utf8');
+  return file;
+}
+
+function seedRunToStatus(target: 'published' | 'verifying', file = articlePath): string {
+  const id = `force-${target}-${++seedCount}`;
+  createRun(id, file, 'existing-hash', ['cnblogs'], false);
+  updateTask(id, 'cnblogs', { status: 'rendering' });
+  updateTask(id, 'cnblogs', { status: 'drafted' });
+  updateTask(id, 'cnblogs', { status: 'awaiting_confirm' });
+  updateTask(id, 'cnblogs', { status: 'publishing' });
+  updateTask(id, 'cnblogs', { status: 'verifying' });
+  if (target === 'published') updateTask(id, 'cnblogs', { status: 'published' });
+  return id;
+}
+
 describe('runPipeline 跨 run 锁定与 force', () => {
   beforeAll(() => {
     fs.rmSync(tmp, { recursive: true, force: true });
@@ -64,6 +82,39 @@ describe('runPipeline 跨 run 锁定与 force', () => {
     expect(oldTask?.superseded).toBe(true);
     expect(oldTask?.status).toBe('failed');
     expect(result.results.cnblogs?.status).toBe('awaiting_confirm');
+  });
+
+  it('force 遇到已 published 的平台时跳过，且不覆盖旧回执', async () => {
+    const file = separateArticle('published-force');
+    const existingId = seedRunToStatus('published', file);
+    const { article } = parseArticle(file);
+    const result = await runPipeline(article, { dryRun: true, force: true, platforms: ['cnblogs'] });
+
+    expect(result.results.cnblogs?.status).toBe('skipped');
+    expect(result.results.cnblogs?.message).toContain('已发表');
+    expect(getTasks(existingId)[0].status).toBe('published');
+    expect(getTasks(existingId)[0].superseded).toBe(false);
+  });
+
+  it('verifying 任务会被非 force 重跑锁定', async () => {
+    seedRunToStatus('verifying');
+    const { article } = parseArticle(articlePath);
+    const result = await runPipeline(article, { dryRun: true, force: false, platforms: ['cnblogs'] });
+
+    expect(result.results.cnblogs?.status).toBe('skipped');
+    expect(result.results.cnblogs?.message).toContain('已锁定');
+  });
+
+  it('force 遇到 verifying 任务时跳过，避免重复发表', async () => {
+    const file = separateArticle('verifying-force');
+    const existingId = seedRunToStatus('verifying', file);
+    const { article } = parseArticle(file);
+    const result = await runPipeline(article, { dryRun: true, force: true, platforms: ['cnblogs'] });
+
+    expect(result.results.cnblogs?.status).toBe('skipped');
+    expect(result.results.cnblogs?.message).toContain('已发表');
+    expect(getTasks(existingId)[0].status).toBe('verifying');
+    expect(getTasks(existingId)[0].superseded).toBe(false);
   });
 
   it('dryRun 写入 run 记录', async () => {

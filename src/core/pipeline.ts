@@ -12,7 +12,7 @@ import {
 import { getAdapter } from '../adapters/index.js';
 import {
   createRun, updateRunStatus, updateTask, getTask, putAsset, log,
-  getActiveTasksByArticle, transitionTask,
+  getActiveTasksByArticle, getBlockingTasksByArticle, transitionTask,
 } from '../store/db.js';
 import { saveManifest } from './manifest.js';
 import { shortHash } from './hash.js';
@@ -56,6 +56,8 @@ async function runPipelineInner(article: Article, options: RunOptions): Promise<
   updateRunStatus(runId, 'rendering');
 
   const activeTasks = getActiveTasksByArticle(article.sourcePath);
+  const blockingTasks = getBlockingTasksByArticle(article.sourcePath);
+  const hardLockedStatuses = ['verifying', 'published', 'manual-required'];
   if (options.force) {
     for (const active of activeTasks) {
       transitionTask(active.runId, active.platform, active.status, 'failed', {
@@ -118,9 +120,18 @@ async function runPipelineInner(article: Article, options: RunOptions): Promise<
     }
 
     const task = getTask(runId, platform);
-    const locked = !options.force && activeTasks.find((t) => t.platform === platform);
+    const locked = blockingTasks.find((t) => t.platform === platform && (
+      options.force ? hardLockedStatuses.includes(t.status) : true
+    ));
     if (locked) {
-      const message = `任务已锁定，跳过（force 可重跑）：${locked.status}`;
+      const hardStatusLabels: Record<string, string> = {
+        verifying: '已发表待回读',
+        published: '已发表',
+        'manual-required': '待人工发表',
+      };
+      const message = options.force
+        ? `平台已有${hardStatusLabels[locked.status] ?? locked.status}任务，force 不重跑：请人工核对后再发`
+        : `任务已锁定，跳过（force 可重跑）：${locked.status}`;
       updateTask(runId, platform, { status: 'skipped', error: message });
       results[platform] = { status: 'skipped', message };
       log(runId, platform, 'warn', message);

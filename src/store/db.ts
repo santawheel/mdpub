@@ -265,11 +265,23 @@ export function transitionTask(
   return Number(info.changes ?? 0) > 0;
 }
 
-/** 同一篇文章尚未完结的任务，用于跨 run 锁定判断 */
+/** 同一篇文章尚未完结的任务，用于 force 重跑时标记 superseded */
 export function getActiveTasksByArticle(articlePath: string): TaskRecord[] {
   const rows = getDb().prepare(`
     SELECT t.* FROM tasks t JOIN runs r ON r.id = t.run_id
     WHERE r.article_path = ? AND t.status IN ('drafted', 'awaiting_confirm', 'publishing')
+    ORDER BY t.id
+  `).all(articlePath) as Record<string, unknown>[];
+  return rows.map(rowToTask);
+}
+
+/** 同一篇文章中阻止重跑的任务：草稿、待确认、发表中、验证中、已发表、待人工 */
+export function getBlockingTasksByArticle(articlePath: string): TaskRecord[] {
+  const rows = getDb().prepare(`
+    SELECT t.* FROM tasks t JOIN runs r ON r.id = t.run_id
+    WHERE r.article_path = ? AND t.status IN (
+      'drafted', 'awaiting_confirm', 'publishing', 'verifying', 'published', 'manual-required'
+    )
     ORDER BY t.id
   `).all(articlePath) as Record<string, unknown>[];
   return rows.map(rowToTask);

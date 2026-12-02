@@ -110,4 +110,33 @@ describe('数据模型与 CAS 迁移', () => {
     expect(active[0].runId).toBe('schema-r2');
     expect(store.getActiveTasksByArticle('/tmp/done.md')).toHaveLength(0);
   });
+
+  it('getBlockingTasksByArticle 包含 published、verifying 与 manual-required', () => {
+    store.createRun('schema-block-pub', '/tmp/block-pub.md', 'bp', ['zhihu'], false);
+    store.updateTask('schema-block-pub', 'zhihu', { status: 'rendering' });
+    store.updateTask('schema-block-pub', 'zhihu', { status: 'drafted' });
+    store.updateTask('schema-block-pub', 'zhihu', { status: 'awaiting_confirm' });
+    store.updateTask('schema-block-pub', 'zhihu', { status: 'publishing' });
+    store.updateTask('schema-block-pub', 'zhihu', { status: 'verifying' });
+    store.updateTask('schema-block-pub', 'zhihu', { status: 'published' });
+
+    store.createRun('schema-block-verify', '/tmp/block-verify.md', 'bv', ['juejin'], false);
+    store.updateTask('schema-block-verify', 'juejin', { status: 'rendering' });
+    store.updateTask('schema-block-verify', 'juejin', { status: 'drafted' });
+    store.updateTask('schema-block-verify', 'juejin', { status: 'awaiting_confirm' });
+    store.updateTask('schema-block-verify', 'juejin', { status: 'publishing' });
+    store.updateTask('schema-block-verify', 'juejin', { status: 'verifying' });
+
+    store.createRun('schema-block-manual', '/tmp/block-manual.md', 'bm', ['csdn'], false);
+    store.updateTask('schema-block-manual', 'csdn', { status: 'rendering' });
+    store.updateTask('schema-block-manual', 'csdn', { status: 'drafted' });
+    store.updateTask('schema-block-manual', 'csdn', { status: 'awaiting_confirm' });
+    store.updateTask('schema-block-manual', 'csdn', { status: 'publishing' });
+    store.updateTask('schema-block-manual', 'csdn', { status: 'manual-required' });
+
+    expect(store.getBlockingTasksByArticle('/tmp/block-pub.md').map((t) => t.status)).toEqual(['published']);
+    expect(store.getBlockingTasksByArticle('/tmp/block-verify.md').map((t) => t.status)).toEqual(['verifying']);
+    expect(store.getBlockingTasksByArticle('/tmp/block-manual.md').map((t) => t.status)).toEqual(['manual-required']);
+    expect(store.getActiveTasksByArticle('/tmp/block-pub.md')).toHaveLength(0);
+  });
 });
