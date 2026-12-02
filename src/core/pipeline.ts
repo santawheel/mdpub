@@ -207,6 +207,7 @@ async function runPipelineInner(article: Article, options: RunOptions): Promise<
       updateTask(runId, platform, {
         status: 'awaiting_confirm',
         draftId: draftRef.id,
+        draftUrl: draftRef.url,
         receipt: draftRef.note,
       });
       log(runId, platform, 'info', `草稿已创建：${draftRef.id}${draftRef.note ? ` (${draftRef.note})` : ''}`);

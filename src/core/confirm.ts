@@ -141,7 +141,10 @@ async function confirmRunInner(
 
     try {
       updateTask(runId, platform, { status: 'publishing' });
-      const publishResult = await adapter.publish({ id: task.draftId, platform, dryRun: false });
+      const publishResult = await adapter.publish({
+        id: task.draftId, platform, dryRun: false,
+        ...(task.draftUrl ? { url: task.draftUrl } : {}),
+      });
 
       if (publishResult.status === 'manual-required') {
         updateTask(runId, platform, {
