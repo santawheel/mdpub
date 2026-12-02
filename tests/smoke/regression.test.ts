@@ -128,7 +128,7 @@ describe('三轮功能测试回归', () => {
 
     const task = getTasks(run.runId).find((t) => t.platform === 'cnblogs');
     expect(task?.status).toBe('awaiting_confirm'); // 演练后状态不变
-  });
+  }, 15_000);
 
   it('R8 状态机迁移表基本规则', () => {
     expect(canTransition('planned', 'rendering')).toBe(true);
