@@ -5,6 +5,10 @@ import path from 'node:path';
 const harness = vi.hoisted(() => ({
   publishCalls: [] as unknown[][],
   confirmCalls: [] as unknown[][],
+  createdRuns: [] as Array<{ id: string; dryRun: boolean }>,
+  runStatus: 'planned' as string,
+  taskError: '' as string,
+  publishShouldFail: false,
 }));
 
 const { tmp, articlePath } = vi.hoisted(() => {
@@ -31,6 +35,7 @@ vi.mock('../../src/core/pipeline.js', () => ({
 vi.mock('../../src/core/publish.js', () => ({
   publishAll: vi.fn(async (...args: unknown[]) => {
     harness.publishCalls.push(args);
+    if (harness.publishShouldFail) throw new Error('文章正在处理中');
     return { runId: 'run_web_000000_test', results: {}, summary: {}, allSucceeded: false };
   }),
 }));
@@ -43,8 +48,18 @@ vi.mock('../../src/core/confirm.js', () => ({
 }));
 
 vi.mock('../../src/store/db.js', () => ({
-  getRun: () => ({ id: 'dry-run', dryRun: true, articlePath }),
-  getTasks: () => [],
+  createRun: (id: string, _articlePath: string, _hash: string, _platforms: unknown, dryRun: boolean) => {
+    harness.createdRuns.push({ id, dryRun });
+    harness.runStatus = 'planned';
+  },
+  getRun: (id: string) => id === 'dry-run'
+    ? { id: 'dry-run', dryRun: true, articlePath }
+    : { id, dryRun: false, status: harness.runStatus, articlePath },
+  getTasks: () => [{ platform: 'cnblogs', status: harness.runStatus, error: harness.taskError }],
+  updateRunStatus: (_id: string, status: string) => { harness.runStatus = status; },
+  updateTask: (_id: string, _platform: string, fields: { error?: string }) => {
+    harness.taskError = fields.error ?? '';
+  },
 }));
 
 vi.mock('../../src/auth/credentials.js', () => ({
@@ -91,6 +106,10 @@ async function post(url: string, body: unknown, token: string): Promise<Response
 
 describe('Web API 异步发布与自检', () => {
   beforeAll(async () => {
+    harness.createdRuns.length = 0;
+    harness.runStatus = 'planned';
+    harness.taskError = '';
+    harness.publishShouldFail = false;
     fs.rmSync(tmp, { recursive: true, force: true });
     fs.mkdirSync(path.dirname(articlePath), { recursive: true });
     fs.writeFileSync(articlePath, '---\ntitle: API 测试\n---\n\n正文。\n', 'utf8');
@@ -108,8 +127,22 @@ describe('Web API 异步发布与自检', () => {
 
     expect(res.status).toBe(200);
     expect(json.data.runId).toBe('run_web_000000_test');
+    expect(harness.createdRuns).toContainEqual({ id: 'run_web_000000_test', dryRun: false });
     expect(harness.publishCalls).toHaveLength(1);
     expect(harness.publishCalls[0][2]).toEqual({ force: true, runId: 'run_web_000000_test' });
+  });
+
+  it('后台发布失败时 run 与任务落为 failed 并写入原因', async () => {
+    const token = await csrf();
+    harness.createdRuns.length = 0;
+    harness.publishShouldFail = true;
+    const res = await post('/api/publish', { name: 'api.md', platforms: ['cnblogs'] }, token);
+    expect(res.status).toBe(200);
+
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(harness.runStatus).toBe('failed');
+    expect(harness.taskError).toContain('文章正在处理中');
+    harness.publishShouldFail = false;
   });
 
   it('doctor 返回选择器命中与鉴权状态', async () => {

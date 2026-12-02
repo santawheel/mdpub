@@ -2,13 +2,13 @@ import http from 'node:http';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import { parseArticle } from '../core/frontmatter.js';
+import { parseArticle, articleHash } from '../core/frontmatter.js';
 import { resolveArticlePath, ARTICLES_DIR } from '../core/paths.js';
 import { runPipeline, makeRunId } from '../core/pipeline.js';
 import { publishAll } from '../core/publish.js';
 import { confirmRun } from '../core/confirm.js';
 import { loadManifest, manifestToViewModel } from '../core/manifest.js';
-import { getRun, getTasks } from '../store/db.js';
+import { createRun, getRun, getTasks, updateRunStatus, updateTask } from '../store/db.js';
 import { getAdapter, implementedPlatforms } from '../adapters/index.js';
 import { setCredential, clearCredential, hasCredential, getCredentialStatus } from '../auth/credentials.js';
 import { guideLogin, getLoginHint, type LoginStatus } from '../auth/browser-login.js';
@@ -289,10 +289,23 @@ export class WebServer {
       const platforms = body.platforms ?? [];
       if (platforms.length === 0) return { ok: false, error: '未指定平台' };
       const { article } = parseArticle(resolveArticlePath(body.name));
-      const runId = makeRunId('web');
+      const hash = articleHash(article);
+      const runId = makeRunId(hash);
+      try {
+        createRun(runId, article.sourcePath, hash, platforms, false);
+      } catch (e) {
+        return { ok: false, error: `无法创建运行：${(e as Error).message}` };
+      }
       this.activeTasks++;
       void publishAll(article, platforms, { force: body.force ?? false, runId })
-        .catch((e) => console.error(`[mdpub] 一键发布失败 ${runId}：${(e as Error).message}`))
+        .catch((e) => {
+          const message = (e as Error).message || '后台发布失败';
+          updateRunStatus(runId, 'failed');
+          for (const platform of platforms) {
+            updateTask(runId, platform, { status: 'failed', error: message });
+          }
+          console.error(`[mdpub] 一键发布失败 ${runId}：${message}`);
+        })
         .finally(() => { this.activeTasks--; });
       return { ok: true, data: { runId } };
     }

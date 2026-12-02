@@ -3,6 +3,7 @@ import type {
   Article, PlatformId, PublishManifest, RenderedPayload, Asset,
 } from './types.js';
 import { articleHash } from './frontmatter.js';
+
 import { buildPayload } from './render.js';
 import { collectAssets } from '../assets/collect.js';
 import {
@@ -11,7 +12,7 @@ import {
 } from '../assets/prerender.js';
 import { getAdapter } from '../adapters/index.js';
 import {
-  createRun, updateRunStatus, updateTask, getTask, putAsset, log,
+  createRun, getRun, updateRunStatus, updateTask, getTask, putAsset, log,
   getActiveTasksByArticle, getBlockingTasksByArticle, transitionTask,
 } from '../store/db.js';
 import { saveManifest } from './manifest.js';
@@ -52,7 +53,9 @@ async function runPipelineInner(article: Article, options: RunOptions): Promise<
   const hash = articleHash(article);
   const runId = options.runId ?? makeRunId(hash);
 
-  createRun(runId, article.sourcePath, hash, options.platforms, options.dryRun);
+  if (!getRun(runId)) {
+    createRun(runId, article.sourcePath, hash, options.platforms, options.dryRun);
+  }
   updateRunStatus(runId, 'rendering');
 
   const activeTasks = getActiveTasksByArticle(article.sourcePath);
