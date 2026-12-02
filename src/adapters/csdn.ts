@@ -34,6 +34,10 @@ const config: BrowserAdapterConfig = {
   tagsSelectors: { input: ['input[placeholder*="标签"]', '.el-tag input'], commitKey: 'Enter' },
   summarySelectors: ['textarea[placeholder*="摘要"]'],
   savedTextHint: '草稿',
+  // 以下发布选择器为首次推导值，需用真实账号 + doctor 校准 [待验证]
+  publishSelectors: ['button:has-text("发布文章")', 'button:has-text("发布")'],
+  publishedUrlPattern: /blog\.csdn\.net\/.*\/article\/details\/\d+/,
+  publishedTextHint: '发布成功',
 };
 
 export const CSDN_CONFIG = config;

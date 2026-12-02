@@ -31,6 +31,10 @@ const config: BrowserAdapterConfig = {
   tagsSelectors: { input: ['input[placeholder*="标签"]', '.tag-input input'], commitKey: 'Enter' },
   summarySelectors: ['textarea[placeholder*="摘要"]', '.summary-input textarea'],
   savedTextHint: '草稿',
+  // 以下发布选择器为首次推导值，需用真实账号 + doctor 校准 [待验证]
+  publishSelectors: ['button:has-text("发布")', 'button:has-text("发布文章")'],
+  publishedUrlPattern: /juejin\.cn\/article\/\d+/,
+  publishedTextHint: '发布成功',
 };
 
 // 导出配置供测试检查选择器集中管理

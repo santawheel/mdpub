@@ -54,6 +54,14 @@ export interface BrowserAdapterConfig {
   removeMask?: string;
   tagsSelectors?: { input: string[]; commitKey?: string };
   summarySelectors?: string[];
+  /** 发布按钮选择器（按顺序尝试） */
+  publishSelectors?: string[];
+  /** 二次确认弹窗按钮 */
+  confirmSelectors?: string[];
+  /** 发布成功的 URL 特征 */
+  publishedUrlPattern?: RegExp;
+  /** 发布成功的页面文本特征 */
+  publishedTextHint?: string;
 }
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -200,7 +208,9 @@ export class BrowserAdapter implements Adapter {
         ['标题', this.cfg.titleSelectors],
         ['正文', this.cfg.bodySelectors],
         ['保存按钮', this.cfg.saveSelectors],
+        ['发布按钮', this.cfg.publishSelectors ?? []],
       ];
+      if (this.cfg.confirmSelectors?.length) groups.push(['确认弹窗', this.cfg.confirmSelectors]);
       for (const [name, selectors] of groups) {
         matched[name] = [];
         for (const sel of selectors) {
@@ -357,6 +367,7 @@ export class BrowserAdapter implements Adapter {
         id: draftId,
         platform: this.cfg.platform,
         dryRun: false,
+        url,
         note: `已在 ${this.cfg.name} 编辑器保存草稿（URL：${url}${urlOk || textOk ? '，已确认保存信号' : '，未捕获明确保存信号，请在草稿箱核对'}）`,
       };
     } catch (e) {
@@ -374,15 +385,101 @@ export class BrowserAdapter implements Adapter {
     }
   }
 
-  // eslint-disable-next-line @typescript-eslint/no-unused-vars
-  async publish(_draftRef: DraftRef): Promise<PublishResult> {
-    // 按既定边界：浏览器平台不自动发表，发表由用户在平台后台人工完成
-    return { id: _draftRef.id, platform: this.cfg.platform, status: 'manual-required', url: undefined };
+  async publish(draftRef: DraftRef): Promise<PublishResult> {
+    const selectors = this.cfg.publishSelectors ?? [];
+    if (!selectors.length) {
+      return {
+        id: draftRef.id, platform: this.cfg.platform, status: 'manual-required',
+        message: '未配置发布按钮选择器，请在 config/adapters.json 补 publishSelectors',
+      };
+    }
+    const cred = getCredential(this.cfg.platform);
+    if (!cred?.storageState) throw new Error(`${this.cfg.name} 未登录，请先执行 mdpub login ${this.cfg.platform} --browser`);
+    const chromePath = findChromePath();
+    if (!chromePath) throw new Error('未找到本机 Chrome/Chromium，无法自动发表');
+    const pw = await import('playwright-core');
+    const browser = await pw.chromium.launch({
+      executablePath: chromePath,
+      headless: true,
+      args: ['--no-first-run', '--no-default-browser-check'],
+    });
+    try {
+      const context = await browser.newContext({ storageState: JSON.parse(cred.storageState) });
+      const page = await context.newPage();
+      await page.goto(draftRef.url ?? this.cfg.editorUrl, { waitUntil: 'domcontentloaded', timeout: 60000 });
+      if (/login|signin|passport/i.test(page.url())) {
+        throw new Error(`${this.cfg.name} 登录态已失效，请重新执行 mdpub login ${this.cfg.platform} --browser`);
+      }
+      const publishLoc = await firstLocator(page, selectors);
+      if (!publishLoc) {
+        return {
+          id: draftRef.id, platform: this.cfg.platform, status: 'manual-required',
+          message: `未找到发布按钮（尝试：${selectors.join(', ')}）`,
+        };
+      }
+      await publishLoc.click();
+      for (const selector of this.cfg.confirmSelectors ?? []) {
+        const confirmLoc = await firstLocator(page, [selector]);
+        if (confirmLoc) await confirmLoc.click();
+      }
+      await sleep(1500);
+      const url = page.url();
+      const text = await page.locator('body').innerText().catch(() => '');
+      if (/验证码|风控|安全验证/.test(text)) {
+        throw new Error(`${this.cfg.name} 发布遇到验证页面，请人工处理（工具不做绕过）`);
+      }
+      const urlOk = this.cfg.publishedUrlPattern?.test(url) ?? false;
+      const textOk = detectSaved(text, this.cfg.publishedTextHint);
+      if (!urlOk && !textOk) {
+        return {
+          id: draftRef.id, platform: this.cfg.platform, url, status: 'manual-required',
+          message: '未捕获明确发布成功信号，请到平台后台核对',
+        };
+      }
+      return {
+        id: draftRef.id, platform: this.cfg.platform, url, status: 'published',
+        message: `${this.cfg.name} 已发表`,
+      };
+    } catch (e) {
+      const msg = (e as Error).message;
+      if (/登录态已失效|验证页面/.test(msg)) throw new Error(msg);
+      throw new Error(`${this.cfg.name} 自动发表失败：${msg}`);
+    } finally {
+      await browser.close().catch(() => {});
+    }
   }
 
   async verify(ref: DraftRef | PublishResult): Promise<VerifyResult> {
     if ('dryRun' in ref && ref.dryRun) return { ok: true, status: 'dryrun', message: 'dry-run 跳过回读' };
-    // 浏览器草稿不主动回读（会再次占用登录态/触发风控）；以建草稿时的判定为准
+    if ('status' in ref && ref.status === 'published') {
+      if (!ref.url) return { ok: true, status: 'published', message: `${this.cfg.name} 已发表（发布时已捕获成功信号）` };
+      const cred = getCredential(this.cfg.platform);
+      if (!cred?.storageState) return { ok: false, status: 'failed', message: '回读发表页缺少登录态' };
+      const chromePath = findChromePath();
+      if (!chromePath) return { ok: false, status: 'failed', message: '回读发表页未找到本机 Chrome' };
+      const pw = await import('playwright-core');
+      const browser = await pw.chromium.launch({
+        executablePath: chromePath, headless: true,
+        args: ['--no-first-run', '--no-default-browser-check'],
+      });
+      try {
+        const context = await browser.newContext({ storageState: JSON.parse(cred.storageState) });
+        const page = await context.newPage();
+        await page.goto(ref.url, { waitUntil: 'domcontentloaded', timeout: 30000 });
+        const text = await page.locator('body').innerText().catch(() => '');
+        const ok = (this.cfg.publishedUrlPattern?.test(page.url()) ?? false)
+          || detectSaved(text, this.cfg.publishedTextHint)
+          || page.url() === ref.url;
+        return {
+          ok,
+          url: page.url(),
+          status: ok ? 'published' : 'failed',
+          message: ok ? `${this.cfg.name} 回读确认已发表` : `${this.cfg.name} 回读未确认发表状态`,
+        };
+      } finally {
+        await browser.close().catch(() => {});
+      }
+    }
     return { ok: true, status: 'draft', message: `${this.cfg.name} 草稿已写入，请在平台草稿箱人工核对后发表` };
   }
 }

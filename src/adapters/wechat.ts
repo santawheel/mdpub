@@ -35,6 +35,10 @@ const config: BrowserAdapterConfig = {
   bodyMode: 'html-clipboard',
   summarySelectors: ['textarea[placeholder*="摘要"]', '#digest'],
   savedTextHint: '草稿',
+  // 以下发布选择器为首次推导值，需用真实账号 + doctor 校准 [待验证]
+  publishSelectors: ['button:has-text("发表")', 'a:has-text("发表")'],
+  confirmSelectors: ['button:has-text("确认")', 'button:has-text("确定")'],
+  publishedTextHint: '发表成功',
 };
 
 export const WECHAT_CONFIG = config;

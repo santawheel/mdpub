@@ -30,6 +30,10 @@ const config: BrowserAdapterConfig = {
   bodyMode: 'html-clipboard',
   tagsSelectors: { input: ['input[placeholder*="话题"]', '.TopicSelector input'], commitKey: 'Enter' },
   savedTextHint: '草稿',
+  // 以下发布选择器为首次推导值，需用真实账号 + doctor 校准 [待验证]
+  publishSelectors: ['button:has-text("发布")', 'button:has-text("发表")'],
+  publishedUrlPattern: /zhuanlan\.zhihu\.com\/p\/\d+/,
+  publishedTextHint: '发布成功',
 };
 
 export const ZHIHU_CONFIG = config;

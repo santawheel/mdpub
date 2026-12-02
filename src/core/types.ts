@@ -255,6 +255,7 @@ export interface PublishResult {
   platform: PlatformId;
   url?: string;
   status: string;
+  message?: string;
 }
 
 export interface VerifyResult {
