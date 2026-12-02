@@ -160,11 +160,13 @@ async function runPipelineInner(article: Article, options: RunOptions): Promise<
         a.kind === 'image' || needsPrerender(a, adapter.capabilities),
       );
 
-      if (!options.dryRun) {
-        const oversized = findOversizedAssets(platformAssets);
+      const oversized = findOversizedAssets(platformAssets);
+      if (options.dryRun) {
         if (oversized.length > 0) {
-          throw new Error(`素材超过 2MB，真实模式拒绝发布：${oversized.map((a) => a.hash).join('、')}`);
+          log(runId, platform, 'warn', `演练模式跳过超过 2MB 的素材：${oversized.map((a) => a.hash).join('、')}`);
         }
+      } else if (oversized.length > 0) {
+        throw new Error(`素材超过 2MB，真实模式拒绝发布：${oversized.map((a) => a.hash).join('、')}`);
       }
 
       // 素材：dry-run 用本地 data URI 内联（不发网络）；真实模式才上传并走跨 run 缓存

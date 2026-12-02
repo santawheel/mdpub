@@ -66,6 +66,8 @@ export interface BrowserAdapterConfig {
   publishedTextHint?: string;
   /** 编辑器文件上传控件选择器 */
   uploadInputSelectors?: string[];
+  /** 上传结果 URL 特征；未配置时按常见图片扩展名判断 */
+  uploadUrlPattern?: RegExp;
 }
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -271,7 +273,10 @@ export class BrowserAdapter implements Adapter {
       const failures: string[] = [];
       for (const asset of assets) {
         try {
-          const responsePromise = page.waitForResponse((resp) => /^https?:/.test(resp.url()), { timeout: 30000 });
+          const isUploadResponse = (url: string): boolean => this.cfg.uploadUrlPattern
+            ? this.cfg.uploadUrlPattern.test(url)
+            : /\.(?:png|jpe?g|gif|webp|bmp)(?:\?|$)/i.test(url);
+          const responsePromise = page.waitForResponse((resp) => isUploadResponse(resp.url()), { timeout: 30000 });
           await input.setInputFiles(asset.localPath);
           const response = await responsePromise;
           const url = response.url();

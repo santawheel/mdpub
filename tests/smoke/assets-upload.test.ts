@@ -78,6 +78,7 @@ describe('素材上传失败即阻断', () => {
     harness.cred = { storageState: JSON.stringify({ cookies: [{ name: 's', value: 'x' }] }) };
     harness.uploadSelectorFound = true;
     harness.responseUrl = 'https://cdn.example.com/a.png';
+    fs.writeFileSync('/tmp/a.png', Buffer.from('png'), 'utf8');
   });
 
   it('上传控件未命中时抛错', async () => {
@@ -106,8 +107,8 @@ describe('素材上传失败即阻断', () => {
   it('findOversizedAssets 找出超过 2MB 的素材', () => {
     const bigPath = '/tmp/mdpub-oversized-asset.png';
     fs.writeFileSync(bigPath, Buffer.alloc(2 * 1024 * 1024 + 1));
-    const found = findOversizedAssets([asset('big', bigPath)]);
-    expect(found.map((a) => a.hash)).toContain('big');
+    const found = findOversizedAssets([asset('big', bigPath), asset('unreadable', '/tmp/no-such-asset.png')]);
+    expect(found.map((a) => a.hash)).toEqual(['big', 'unreadable']);
     fs.rmSync(bigPath, { force: true });
   });
 });
