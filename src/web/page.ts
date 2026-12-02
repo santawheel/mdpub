@@ -418,7 +418,7 @@ a{color:var(--brand)}
     renderPlatformGrid();renderCredList();}
 
   function renderPlatformGrid(){var implemented=state.platforms.filter(function(p){return p.implemented});
-    $('#platform-grid').innerHTML=implemented.map(function(p){var st=state.results[p.id];var cls=!st?'off':(st.status==='failed'?'warn':'ok');var label=!st?'待处理':esc(st.status);
+    $('#platform-grid').innerHTML=implemented.map(function(p){var st=state.results[p.id];var cls=!st?'off':((st.status==='failed'||st.status==='manual-required')?'warn':(st.status==='skipped'?'off':'ok'));var label=!st?'待处理':esc(st.status);
       var auth=p.authStatus||'unknown';var authLabel=auth==='valid'?'已验证':(auth==='invalid'?'已失效':'未知');
       var authCls=auth==='valid'?'ok':(auth==='invalid'?'warn':'off');
       return '<div class="pcard"><div class="name">'+icon(p.id==='cnblogs'?'shield':'link')+NAMES[p.id]+'</div><span class="st '+cls+'"><span class="dot"></span>'+label+'</span><div class="cap">凭据 <span class="'+authCls+'">'+authLabel+'</span> · v'+esc(p.version||'?')+'</div></div>';}).join('');}
@@ -519,7 +519,10 @@ a{color:var(--brand)}
     html+='</table>';$('#validation-report').innerHTML=html;$('#validation-section').style.display='block';
     state.validated=true;renderStepper();log('校验完成','ok');toast('校验完成','success');}
 
-  function renderResultsTable(results,runId){var html='<p>运行 ID：<code>'+esc(runId||'')+'</code></p><table><tr><th>平台</th><th>状态</th><th>说明</th></tr>';
+  function renderResultsTable(results,runId){var counts={published:0,'manual-required':0,failed:0,skipped:0,other:0};
+    for(var p of Object.keys(results||{})){var s=(results[p]||{}).status;if(s in counts)counts[s]++;else counts.other++;}
+    var html='<p>汇总：已发表 '+counts.published+' · 待人工 '+counts['manual-required']+' · 失败 '+counts.failed+' · 跳过 '+counts.skipped+(counts.other?' · 其他 '+counts.other:'')+'</p>';
+    html+='<p>运行 ID：<code>'+esc(runId||'')+'</code></p><table><tr><th>平台</th><th>状态</th><th>说明</th></tr>';
     for(var p of Object.keys(results||{})){var x=results[p];var failed=x.status==='failed'||x.status==='manual-required';var cls=failed?'fail':(x.status==='skipped'?'warn':'ok');
       html+='<tr><td>'+esc(NAMES[p]||p)+'</td><td><span class="status-tag '+cls+'">'+esc(x.status)+'</span></td><td>'+esc(x.message||'')+'</td></tr>';}
     html+='</table>';$('#result-report').innerHTML=html;$('#result-section').style.display='block';}

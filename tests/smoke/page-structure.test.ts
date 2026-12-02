@@ -15,10 +15,21 @@ describe('Web UI 接线结构', () => {
     expect(new Set(ids).size).toBe(ids.length);
   });
 
-  it('JS 里接了 publish、doctor 与轮询接口', () => {
+  it('JS 里接了 publish、doctor、轮询与凭据清除接口', () => {
     const html = renderPage('token');
     expect(html).toContain("'/api/publish'");
     expect(html).toContain("'/api/doctor'");
     expect(html).toContain("'/api/status?runId='");
+    expect(html).toContain("method:'DELETE'");
+  });
+
+  it('一键发布闭环覆盖轮询竞态、force 透传与状态汇总', () => {
+    const html = renderPage('token');
+    expect(html).toContain("indexOf('不存在')>=0");
+    expect(html).toContain('force:!!force');
+    expect(html).toContain("$('#btn-publish-all').onclick=publishAll");
+    expect(html).toContain("$('#btn-force').onclick=function(){run(false,true)}");
+    expect(html).toContain('汇总：已发表');
+    expect(html).toContain("'manual-required'");
   });
 });
