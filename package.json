@@ -10,8 +10,8 @@
     "build": "tsup",
     "dev": "tsup --watch",
     "typecheck": "tsc --noEmit",
-    "test": "vitest run",
-    "test:smoke": "vitest run tests/smoke",
+    "test": "vitest run --dir tests",
+    "test:smoke": "vitest run --dir tests/smoke",
     "lint": "eslint src tests",
     "check:version": "node scripts/check-version.mjs",
     "mdpub": "tsx src/cli/index.ts"
