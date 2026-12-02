@@ -5,10 +5,10 @@ import { unified } from 'unified';
 import remarkParse from 'remark-parse';
 import remarkGfm from 'remark-gfm';
 import { visit } from 'unist-util-visit';
-import type { Root, Image, Code } from 'mdast';
+import type { Root, Image, Code, Text } from 'mdast';
 import type { Article, Asset, AssetManifest, AssetKind } from '../core/types.js';
 import { sha256 } from '../core/hash.js';
-import { semanticHash, assetRef, normalizeSource } from './keys.js';
+import { semanticHash, assetRef, normalizeSource, MATH_RE_SOURCE } from './keys.js';
 
 /**
  * 从 Markdown AST 提取素材清单：
@@ -63,15 +63,19 @@ export function collectAssets(article: Article): AssetManifest {
     push('mermaid', out, assetRef('mermaid', source), hash, source, true);
   });
 
-  // 3. LaTeX 公式（块级 $$ 与行内 $）
-  const mathRegex = /\$\$([\s\S]+?)\$\$|\$([^$\n]+?)\$/g;
-  let m: RegExpExecArray | null;
-  while ((m = mathRegex.exec(article.body)) !== null) {
-    const latex = normalizeSource(m[1] ?? m[2] ?? '');
-    const hash = semanticHash('math', latex);
-    const out = path.join(renderedDir, `math-${hash.slice(0, 12)}.png`);
-    push('math', out, assetRef('math', latex), hash, latex, true);
-  }
+  // 3. LaTeX 公式：只识别 AST 文本节点，代码块与行内代码不参与
+  const mathRegex = new RegExp(MATH_RE_SOURCE, 'g');
+  visit(tree, 'text', (node: Text) => {
+    if (!node.value.includes('$')) return;
+    let m: RegExpExecArray | null;
+    mathRegex.lastIndex = 0;
+    while ((m = mathRegex.exec(node.value)) !== null) {
+      const latex = normalizeSource(m[1] ?? m[2] ?? '');
+      const hash = semanticHash('math', latex);
+      const out = path.join(renderedDir, `math-${hash.slice(0, 12)}.png`);
+      push('math', out, assetRef('math', latex), hash, latex, true);
+    }
+  });
 
   return { assets };
 }

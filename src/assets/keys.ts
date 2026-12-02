@@ -14,6 +14,9 @@ export function assetRef(kind: 'math' | 'mermaid', source: string): string {
   return `${kind}:${semanticHash(kind, source).slice(0, 12)}`;
 }
 
+/** 公式识别规则：collect 与 render 必须共用，避免幽灵素材 */
+export const MATH_RE_SOURCE = String.raw`\$\$([\s\S]+?)\$\$|\$([^$\n]+?)\$`;
+
 /** 归一化源码：collect 与 render 必须一致，避免 trim 差异导致查表 miss */
 export function normalizeSource(source: string): string {
   return source.trim();

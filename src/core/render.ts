@@ -9,7 +9,7 @@ import rehypeStringify from 'rehype-stringify';
 import { visit } from 'unist-util-visit';
 import type { Root, Image, Link, Code, Text } from 'mdast';
 import type { Article, PlatformId, RenderedPayload, PlatformOverrides } from './types.js';
-import { assetRef, normalizeSource } from '../assets/keys.js';
+import { assetRef, normalizeSource, MATH_RE_SOURCE } from '../assets/keys.js';
 
 export const RENDERER_VERSION = '1.1.0';
 
@@ -25,7 +25,7 @@ export function mergeOverrides(article: Article, platform: PlatformId): Platform
   return { ...base, ...override };
 }
 
-const MATH_RE = /\$\$([\s\S]+?)\$\$|\$([^$\n]+?)\$/g;
+const MATH_RE = new RegExp(MATH_RE_SOURCE);
 
 function nodeText(node: unknown): string {
   if (Array.isArray(node)) return node.map(nodeText).join('');
