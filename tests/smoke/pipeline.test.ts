@@ -1,16 +1,39 @@
-import { describe, it, expect, beforeAll } from 'vitest';
+import { describe, it, expect, vi, beforeAll } from 'vitest';
 import fs from 'node:fs';
 import path from 'node:path';
+
+const { tmp, dbPath, credPath, demoPath } = vi.hoisted(() => {
+  const tmp = `/tmp/mdpub-pipeline-smoke-${process.pid}`;
+  return {
+    tmp,
+    dbPath: `${tmp}/.data/mdpub.db`,
+    credPath: `${tmp}/credentials.enc.json`,
+    demoPath: `${tmp}/articles/demo.md`,
+  };
+});
+
+vi.mock('../../src/core/paths.js', () => ({
+  PROJECT_ROOT: tmp,
+  ARTICLES_DIR: path.join(tmp, 'articles'),
+  DATA_DIR: path.join(tmp, '.data'),
+  CONFIG_DIR: path.join(tmp, 'config'),
+  USER_CONFIG_DIR: tmp,
+  DB_PATH: dbPath,
+  CREDENTIALS_PATH: credPath,
+}));
+
+process.env.MDPUB_CREDENTIAL_STORE = 'file';
+
 import { parseArticle, articleHash, templateFingerprint } from '../../src/core/frontmatter.js';
 import { runPipeline } from '../../src/core/pipeline.js';
 import { getAdapter, implementedPlatforms } from '../../src/adapters/index.js';
 import { getRun, getTasks } from '../../src/store/db.js';
 
-const demoPath = path.resolve(process.cwd(), 'articles/demo.md');
-
 describe('mdpub 主干冒烟', () => {
   beforeAll(() => {
-    expect(fs.existsSync(demoPath)).toBe(true);
+    fs.rmSync(tmp, { recursive: true, force: true });
+    fs.mkdirSync(path.dirname(demoPath), { recursive: true });
+    fs.copyFileSync(path.resolve(process.cwd(), 'articles/demo.md'), demoPath);
   });
 
   it('解析 frontmatter 并推断摘要', () => {
@@ -57,7 +80,6 @@ describe('mdpub 主干冒烟', () => {
     expect(tasks[0].platform).toBe('cnblogs');
     expect(tasks[0].draftId).toContain('dryrun-cnblogs');
 
-    // manifest 快照
     expect(result.manifest.payloads.cnblogs?.body).toContain('<h2>');
     expect(result.manifest.adapterVersions.cnblogs).toBe('1.0.0');
   });
