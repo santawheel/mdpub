@@ -15,6 +15,16 @@ function lockFile(articlePath: string): string {
   return path.join(LOCK_DIR, `${key}.lock`);
 }
 
+function pidAlive(pid: number): boolean {
+  if (!Number.isInteger(pid) || pid <= 0) return false;
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (e) {
+    return (e as NodeJS.ErrnoException).code === 'EPERM';
+  }
+}
+
 function writeLockStamp(file: string): void {
   fs.writeFileSync(file, `pid=${process.pid} at=${new Date().toISOString()}`);
 }
@@ -37,7 +47,8 @@ export async function withArticleLock<T>(articlePath: string, fn: () => Promise<
     try {
       const content = fs.readFileSync(file, 'utf8');
       const ts = Date.parse(content.match(/at=(\S+)/)?.[1] ?? '');
-      stale = !Number.isFinite(ts) || Date.now() - ts > STALE_MS;
+      const pid = Number(content.match(/pid=(\d+)/)?.[1]);
+      stale = !Number.isFinite(ts) || Date.now() - ts > STALE_MS || !pidAlive(pid);
     } catch {
       stale = true; // 锁文件读不到，视为损坏可清理
     }
