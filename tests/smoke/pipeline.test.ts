@@ -41,7 +41,7 @@ describe('mdpub 主干冒烟', () => {
     const { article } = parseArticle(demoPath);
     const result = await runPipeline(article, {
       dryRun: true,
-      force: false,
+      force: true,
       platforms: ['cnblogs'],
     });
 

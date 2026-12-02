@@ -11,6 +11,7 @@ import {
 import { getAdapter } from '../adapters/index.js';
 import {
   createRun, updateRunStatus, updateTask, getTask, putAsset, log,
+  getActiveTasksByArticle, transitionTask,
 } from '../store/db.js';
 import { saveManifest } from './manifest.js';
 import { shortHash } from './hash.js';
@@ -49,8 +50,18 @@ async function runPipelineInner(article: Article, options: RunOptions): Promise<
   const hash = articleHash(article);
   const runId = makeRunId(hash);
 
-  createRun(runId, article.sourcePath, hash, options.platforms);
+  createRun(runId, article.sourcePath, hash, options.platforms, options.dryRun);
   updateRunStatus(runId, 'rendering');
+
+  const activeTasks = getActiveTasksByArticle(article.sourcePath);
+  if (options.force) {
+    for (const active of activeTasks) {
+      transitionTask(active.runId, active.platform, active.status, 'failed', {
+        superseded: true,
+        error: '被 force 重跑取代',
+      });
+    }
+  }
   log(runId, null, 'info', `开始处理：${article.title}`);
 
   // 1. 素材收集与缓存登记
@@ -105,8 +116,12 @@ async function runPipelineInner(article: Article, options: RunOptions): Promise<
     }
 
     const task = getTask(runId, platform);
-    if (task && ['drafted', 'awaiting_confirm', 'publishing', 'published'].includes(task.status) && !options.force) {
-      results[platform] = { status: task.status, message: '任务已锁定，跳过（加 --force 强制重跑）' };
+    const locked = !options.force && activeTasks.find((t) => t.platform === platform);
+    if (locked) {
+      const message = `任务已锁定，跳过（force 可重跑）：${locked.status}`;
+      updateTask(runId, platform, { status: 'skipped', error: message });
+      results[platform] = { status: 'skipped', message };
+      log(runId, platform, 'warn', message);
       continue;
     }
 
