@@ -36,6 +36,7 @@ vi.mock('playwright-core', () => ({
   },
 }));
 
+import { clearAuthCache } from '../../src/auth/auth-cache.js';
 import { CnblogsAdapter } from '../../src/adapters/cnblogs.js';
 import { getAdapter } from '../../src/adapters/index.js';
 
@@ -81,6 +82,19 @@ describe('凭据有效性实测', () => {
 
     expect(status.authStatus).toBe('invalid');
     expect(status.recovery).toContain('login juejin');
+  });
+
+  it('凭据清除后鉴权缓存立即失效', async () => {
+    harness.cred = { storageState: JSON.stringify({ cookies: [{ name: 'session', value: 'x' }] }) };
+    const adapter = getAdapter('juejin')!;
+    expect((await adapter.checkAuth!()).ok).toBe(true);
+
+    harness.cred = null;
+    clearAuthCache('juejin');
+    const result = await adapter.checkAuth!();
+
+    expect(result.ok).toBe(false);
+    expect(result.message).not.toContain('缓存');
   });
 
   it('浏览器 checkAuth 成功结果缓存 5 分钟', async () => {

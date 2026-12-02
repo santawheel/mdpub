@@ -4,6 +4,7 @@ import path from 'node:path';
 import type { PlatformId } from '../core/types.js';
 import { CREDENTIALS_PATH } from '../core/paths.js';
 import { getMasterKey, legacySecret } from './master-key.js';
+import { clearAuthCache } from './auth-cache.js';
 
 /** 凭据存储格式：使用机器绑定的 AES-256-GCM 加密，密钥由机器标识派生 */
 interface EncryptedStore {
@@ -106,6 +107,7 @@ export function setCredential(platform: PlatformId, values: Record<string, strin
   const creds = loadCredentials();
   creds[platform] = { ...(creds[platform] ?? {}), ...values };
   saveCredentials(creds);
+  clearAuthCache(platform);
 }
 
 /** 真正移除某平台的凭据。setCredential 是合并语义，传 {} 不会删除已有字段。 */
@@ -113,6 +115,7 @@ export function clearCredential(platform: PlatformId): void {
   const creds = loadCredentials();
   delete creds[platform];
   saveCredentials(creds);
+  clearAuthCache(platform);
 }
 
 export function getCredential(platform: PlatformId): Record<string, string> | null {

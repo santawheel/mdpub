@@ -15,6 +15,7 @@ import type {
 import { getCredential } from '../auth/credentials.js';
 import { findChromePath } from '../auth/browser-login.js';
 import { applyConfigOverrides } from './config-overrides.js';
+import { getAuthCache, setAuthCache } from '../auth/auth-cache.js';
 
 type Browser = import('playwright-core').Browser;
 type Page = import('playwright-core').Page;
@@ -66,8 +67,6 @@ export function parseUploadResponse(body: string): string | undefined {
     return undefined;
   }
 }
-const authCache = new Map<PlatformId, { validUntil: number; result: AuthResult }>();
-
 /** 正文注入策略 */
 export type BodyMode = 'markdown' | 'html-clipboard' | 'html-text';
 
@@ -168,7 +167,7 @@ export class BrowserAdapter implements Adapter {
   }
 
   async checkAuth(): Promise<AuthResult> {
-    const cached = authCache.get(this.cfg.platform);
+    const cached = getAuthCache(this.cfg.platform);
     if (cached && cached.validUntil > Date.now()) {
       return { ...cached.result, message: `${cached.result.message}（缓存）` };
     }
@@ -209,7 +208,7 @@ export class BrowserAdapter implements Adapter {
         recovery,
         validUntil: Date.now() + AUTH_CACHE_MS,
       };
-      authCache.set(this.cfg.platform, { validUntil: result.validUntil!, result });
+      setAuthCache(this.cfg.platform, result.validUntil!, result);
       return result;
     } catch (e) {
       return { ok: false, message: `${this.cfg.name} 鉴权检查失败：${(e as Error).message}`, recovery };
