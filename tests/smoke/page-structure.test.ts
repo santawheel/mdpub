@@ -38,6 +38,7 @@ describe('Web UI 接线结构', () => {
     const html = renderPage('token');
     expect(html).toContain('pollTimer:null');
     expect(html).toContain('state.runId!==runId');
+    expect(html).toContain('state.pollTimer!==timer');
     expect(html).toContain('s.data.run.dryRun');
   });
 });

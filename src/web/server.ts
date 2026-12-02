@@ -8,7 +8,7 @@ import { runPipeline, makeRunId } from '../core/pipeline.js';
 import { publishAll } from '../core/publish.js';
 import { confirmRun } from '../core/confirm.js';
 import { loadManifest, manifestToViewModel } from '../core/manifest.js';
-import { createRun, getRun, getTasks, updateRunStatus, updateTask } from '../store/db.js';
+import { createRun, getRun, getTasks, updateRunStatus, forceFailTask } from '../store/db.js';
 import { getAdapter, implementedPlatforms } from '../adapters/index.js';
 import { setCredential, clearCredential, hasCredential, getCredentialStatus } from '../auth/credentials.js';
 import { guideLogin, getLoginHint, type LoginStatus } from '../auth/browser-login.js';
@@ -302,7 +302,7 @@ export class WebServer {
           const message = (e as Error).message || '后台发布失败';
           updateRunStatus(runId, 'failed');
           for (const platform of platforms) {
-            updateTask(runId, platform, { status: 'failed', error: message });
+            forceFailTask(runId, platform, message);
           }
           console.error(`[mdpub] 一键发布失败 ${runId}：${message}`);
         })

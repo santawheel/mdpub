@@ -8,6 +8,7 @@ const harness = vi.hoisted(() => ({
   createdRuns: [] as Array<{ id: string; dryRun: boolean }>,
   runStatus: 'planned' as string,
   taskError: '' as string,
+  forceFailCalls: [] as unknown[][],
   publishShouldFail: false,
 }));
 
@@ -60,6 +61,10 @@ vi.mock('../../src/store/db.js', () => ({
   updateTask: (_id: string, _platform: string, fields: { error?: string }) => {
     harness.taskError = fields.error ?? '';
   },
+  forceFailTask: (id: string, platform: string, error: string) => {
+    harness.forceFailCalls.push([id, platform, error]);
+    harness.taskError = error;
+  },
 }));
 
 vi.mock('../../src/auth/credentials.js', () => ({
@@ -109,6 +114,7 @@ describe('Web API 异步发布与自检', () => {
     harness.createdRuns.length = 0;
     harness.runStatus = 'planned';
     harness.taskError = '';
+    harness.forceFailCalls.length = 0;
     harness.publishShouldFail = false;
     fs.rmSync(tmp, { recursive: true, force: true });
     fs.mkdirSync(path.dirname(articlePath), { recursive: true });
@@ -141,6 +147,7 @@ describe('Web API 异步发布与自检', () => {
 
     await new Promise((resolve) => setTimeout(resolve, 20));
     expect(harness.runStatus).toBe('failed');
+    expect(harness.forceFailCalls).toHaveLength(1);
     expect(harness.taskError).toContain('文章正在处理中');
     harness.publishShouldFail = false;
   });

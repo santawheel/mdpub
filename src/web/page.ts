@@ -537,6 +537,7 @@ a{color:var(--brand)}
       var s;
       try{s=await api('/api/status?runId='+encodeURIComponent(runId));}
       catch(e){if(tries>120){clearInterval(timer);state.pollTimer=null;showError('轮询失败：'+e.message);}return;}
+      if(state.runId!==runId||state.pollTimer!==timer){clearInterval(timer);return;}
       if(!s.ok){
         if((s.error||'').indexOf('不存在')>=0&&tries<10)return;
         clearInterval(timer);state.pollTimer=null;showError(s.error||'运行状态读取失败');return;

@@ -237,6 +237,14 @@ export function updateTask(runId: string, platform: PlatformId, update: TaskUpda
     .run(...(values as Parameters<ReturnType<DatabaseSyncType['prepare']>['run']>));
 }
 
+/** 后台兜底写入失败状态：不校验迁移，避免 skipped/published 等终态阻断错误落库 */
+export function forceFailTask(runId: string, platform: PlatformId, error: string): void {
+  getDb().prepare(`
+    UPDATE tasks SET status = 'failed', error = ?, updated_at = ?
+    WHERE run_id = ? AND platform = ?
+  `).run(error, now(), runId, platform);
+}
+
 /** 比较并交换：只有当前状态等于 from 时才写入，返回是否命中 */
 export function transitionTask(
   runId: string,
