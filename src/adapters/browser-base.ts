@@ -20,6 +20,52 @@ type Browser = import('playwright-core').Browser;
 type Page = import('playwright-core').Page;
 
 const AUTH_CACHE_MS = 5 * 60 * 1000;
+
+type UploadResponseLike = {
+  url: () => string;
+  status?: () => number;
+  request?: () => { method?: () => string; resourceType?: () => string };
+};
+
+export function isUploadResponse(resp: UploadResponseLike, pattern?: RegExp): boolean {
+  const req = resp.request?.();
+  if ((req?.method?.() ?? '').toUpperCase() !== 'POST') return false;
+  if (!['xhr', 'fetch'].includes((req?.resourceType?.() ?? '').toLowerCase())) return false;
+  const status = resp.status?.() ?? 200;
+  if (status < 200 || status >= 300) return false;
+  if (pattern) {
+    pattern.lastIndex = 0;
+    if (!pattern.test(resp.url())) return false;
+  }
+  return true;
+}
+
+export function parseUploadResponse(body: string): string | undefined {
+  const imageUrl = /https?:\/\/[^\s"'<>\\]+\.(?:png|jpe?g|gif|webp|bmp)(?:\?[^\s"'<>]*)?/i;
+  const direct = body.trim();
+  if (imageUrl.test(direct)) return direct.match(imageUrl)?.[0];
+  try {
+    const parsed: unknown = JSON.parse(direct);
+    const collect = (value: unknown): string | undefined => {
+      if (typeof value === 'string') return imageUrl.test(value) ? value.match(imageUrl)?.[0] : undefined;
+      if (Array.isArray(value)) {
+        for (const item of value) {
+          const found = collect(item);
+          if (found) return found;
+        }
+      } else if (value && typeof value === 'object') {
+        for (const nested of Object.values(value as Record<string, unknown>)) {
+          const found = collect(nested);
+          if (found) return found;
+        }
+      }
+      return undefined;
+    };
+    return collect(parsed);
+  } catch {
+    return undefined;
+  }
+}
 const authCache = new Map<PlatformId, { validUntil: number; result: AuthResult }>();
 
 /** 正文注入策略 */
@@ -277,14 +323,15 @@ export class BrowserAdapter implements Adapter {
       const failures: string[] = [];
       for (const asset of assets) {
         try {
-          const isUploadResponse = (url: string): boolean => this.cfg.uploadUrlPattern
-            ? this.cfg.uploadUrlPattern.test(url)
-            : /\.(?:png|jpe?g|gif|webp|bmp)(?:\?|$)/i.test(url);
-          const responsePromise = page.waitForResponse((resp) => isUploadResponse(resp.url()), { timeout: 30000 });
+          const responsePromise = page.waitForResponse(
+            (resp) => isUploadResponse(resp as UploadResponseLike, this.cfg.uploadUrlPattern),
+            { timeout: 30000 },
+          );
           await input.setInputFiles(asset.localPath);
           const response = await responsePromise;
-          const url = response.url();
-          if (!url) throw new Error('未捕获上传后的 URL');
+          const body = await response.text().catch(() => '');
+          const url = parseUploadResponse(body) ?? parseUploadResponse(response.url());
+          if (!url) throw new Error('上传响应中未解析到图片 URL');
           result[asset.hash] = url;
         } catch (e) {
           failures.push(`${asset.hash}：${(e as Error).message}`);

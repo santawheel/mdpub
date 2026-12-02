@@ -5,6 +5,10 @@ const harness = vi.hoisted(() => ({
   cred: { blogName: 'b', username: 'u', token: 't' } as Record<string, string> | null,
   uploadSelectorFound: true,
   responseUrl: 'https://cdn.example.com/a.png',
+  responseMethod: 'POST',
+  responseResourceType: 'fetch',
+  responseBody: 'https://cdn.example.com/a.png',
+  waitPredicate: null as null | ((resp: unknown) => boolean),
 }));
 
 vi.mock('../../src/core/paths.js', () => ({
@@ -37,7 +41,18 @@ vi.mock('playwright-core', () => ({
         goto: async () => {},
         url: () => 'https://juejin.cn/editor',
         locator: (selector: string) => makeLocator(selector),
-        waitForResponse: async () => ({ url: () => harness.responseUrl }),
+        waitForResponse: async (predicate: (resp: unknown) => boolean) => {
+          harness.waitPredicate = predicate;
+          return {
+            url: () => harness.responseUrl,
+            status: () => 200,
+            text: async () => harness.responseBody,
+            request: () => ({
+              method: () => harness.responseMethod,
+              resourceType: () => harness.responseResourceType,
+            }),
+          };
+        },
         close: async () => {},
       };
       return {
@@ -49,7 +64,7 @@ vi.mock('playwright-core', () => ({
 }));
 
 import type { Asset } from '../../src/core/types.js';
-import { BrowserAdapter, type BrowserAdapterConfig } from '../../src/adapters/browser-base.js';
+import { BrowserAdapter, isUploadResponse, parseUploadResponse, type BrowserAdapterConfig } from '../../src/adapters/browser-base.js';
 import { CnblogsAdapter } from '../../src/adapters/cnblogs.js';
 import { findOversizedAssets } from '../../src/assets/prerender.js';
 
@@ -78,6 +93,10 @@ describe('素材上传失败即阻断', () => {
     harness.cred = { storageState: JSON.stringify({ cookies: [{ name: 's', value: 'x' }] }) };
     harness.uploadSelectorFound = true;
     harness.responseUrl = 'https://cdn.example.com/a.png';
+    harness.responseMethod = 'POST';
+    harness.responseResourceType = 'fetch';
+    harness.responseBody = 'https://cdn.example.com/a.png';
+    harness.waitPredicate = null;
     fs.writeFileSync('/tmp/a.png', Buffer.from('png'), 'utf8');
   });
 
@@ -110,5 +129,22 @@ describe('素材上传失败即阻断', () => {
     const found = findOversizedAssets([asset('big', bigPath), asset('unreadable', '/tmp/no-such-asset.png')]);
     expect(found.map((a) => a.hash)).toEqual(['big', 'unreadable']);
     fs.rmSync(bigPath, { force: true });
+  });
+
+  it('只把 POST/XHR 的图片响应判为上传响应', () => {
+    const fake = (method: string, resourceType: string) => ({
+      url: () => 'https://cdn.example.com/logo.png',
+      status: () => 200,
+      request: () => ({ method: () => method, resourceType: () => resourceType }),
+    });
+
+    expect(isUploadResponse(fake('GET', 'image') as never, undefined)).toBe(false);
+    expect(isUploadResponse(fake('POST', 'fetch') as never, undefined)).toBe(true);
+  });
+
+  it('从响应体解析真实图片 URL，而不是使用请求 URL', () => {
+    expect(parseUploadResponse('{"url":"https://cdn.example.com/real.png"}')).toBe('https://cdn.example.com/real.png');
+    expect(parseUploadResponse('{"data":{"url":"https://cdn.example.com/nested.webp"}}')).toBe('https://cdn.example.com/nested.webp');
+    expect(parseUploadResponse('<html><img src="/pixel.gif"></html>')).toBeUndefined();
   });
 });
