@@ -13,6 +13,7 @@ import { getAdapter, implementedPlatforms } from '../adapters/index.js';
 import { setCredential, clearCredential, hasCredential, getCredentialStatus } from '../auth/credentials.js';
 import { guideLogin, getLoginHint, type LoginStatus } from '../auth/browser-login.js';
 import { ALL_PLATFORMS, type PlatformId } from '../core/types.js';
+import { renderPreviewHtml } from '../core/render.js';
 import { renderPage } from './page.js';
 
 export async function platformAuthStatus(platform: PlatformId): Promise<{
@@ -180,7 +181,7 @@ export class WebServer {
       }
     }
 
-    // 列出文章
+    // 列出文章（附带 frontmatter 标题与已发布平台，供列表展示发布状态）
     if (pathname === '/api/articles' && req.method === 'GET') {
       const files = fs.readdirSync(ARTICLES_DIR).filter((f) => f.endsWith('.md'));
       return {
@@ -188,7 +189,14 @@ export class WebServer {
         data: files.map((f) => {
           const full = path.join(ARTICLES_DIR, f);
           const stat = fs.statSync(full);
-          return { name: f, path: full, size: stat.size, modifiedAt: stat.mtime.toISOString() };
+          let title = f.replace(/\.md$/, '');
+          let published: string[] = [];
+          try {
+            const { article } = parseArticle(full);
+            if (article.title) title = article.title;
+            published = Object.keys(article.published ?? {});
+          } catch { /* frontmatter 解析失败时用文件名兜底 */ }
+          return { name: f, path: full, size: stat.size, modifiedAt: stat.mtime.toISOString(), title, published };
         }),
       };
     }
@@ -199,7 +207,12 @@ export class WebServer {
       if (!name) return { ok: false, error: '缺少 name 参数' };
       const full = path.join(ARTICLES_DIR, path.basename(name));
       const content = fs.readFileSync(full, 'utf8');
-      return { ok: true, data: { name, content } };
+      let title = name.replace(/\.md$/, '');
+      try {
+        const parsed = parseArticle(full);
+        if (parsed.article.title) title = parsed.article.title;
+      } catch { /* frontmatter 解析失败时用文件名兜底 */ }
+      return { ok: true, data: { name, content, title } };
     }
 
     // 保存文章
@@ -211,6 +224,14 @@ export class WebServer {
       const full = path.join(ARTICLES_DIR, path.basename(body.name));
       fs.writeFileSync(full, body.content, 'utf8');
       return { ok: true, data: { name: body.name } };
+    }
+
+    // Markdown 预览渲染（前端放入 sandbox iframe 展示）
+    if (pathname === '/api/render' && req.method === 'POST') {
+      const body = await readJson<{ content?: string }>(req);
+      if (typeof body.content !== 'string') return { ok: false, error: '缺少 content 参数' };
+      const html = await renderPreviewHtml(stripFrontmatter(body.content));
+      return { ok: true, data: { html } };
     }
 
     // 校验
@@ -246,7 +267,7 @@ export class WebServer {
       }
     }
 
-    // 运行列表（字段名与 /api/status 统一为 camelCase）
+    // 运行列表（字段名与 /api/status 统一为 camelCase；附带各平台任务摘要供历史列表展示）
     if (pathname === '/api/runs' && req.method === 'GET') {
       const db = (await import('../store/db.js')).getDb();
       const rows = db.prepare('SELECT * FROM runs ORDER BY created_at DESC LIMIT 50').all() as Record<string, unknown>[];
@@ -260,6 +281,10 @@ export class WebServer {
           updatedAt: r.updated_at,
           status: r.status,
           note: r.note ?? undefined,
+          dryRun: !!r.dry_run,
+          platforms: getTasks(r.id as string)
+            .filter((t) => !t.superseded)
+            .map((t) => ({ platform: t.platform, status: t.status })),
         })),
       };
     }
@@ -310,6 +335,36 @@ export class WebServer {
       return { ok: true, data: { runId } };
     }
 
+    // 失败平台重跑：默认取原 run 里 failed/manual-required/skipped 的平台，
+    // 生成新 run（保持原 run 的 dryRun 模式，force 跳过状态锁）
+    if (pathname === '/api/retry' && req.method === 'POST') {
+      const body = await readJson<{ runId?: string; platforms?: PlatformId[] }>(req);
+      const run = getRun(body.runId ?? '');
+      if (!run) return { ok: false, error: '运行不存在' };
+      const tasks = getTasks(run.id).filter((t) => !t.superseded);
+      const failed = tasks
+        .filter((t) => t.status === 'failed' || t.status === 'manual-required' || t.status === 'skipped')
+        .map((t) => t.platform);
+      const targets = (body.platforms?.length ? body.platforms : failed)
+        .filter((p) => implementedPlatforms().includes(p));
+      if (!targets.length) {
+        return { ok: false, error: `没有可重跑的平台${failed.length ? `（此前失败：${failed.join(', ')}）` : ''}` };
+      }
+      this.activeTasks++;
+      try {
+        let article;
+        try {
+          article = parseArticle(run.articlePath).article;
+        } catch {
+          article = parseArticle(resolveArticlePath(path.basename(run.articlePath))).article;
+        }
+        const result = await runPipeline(article, { platforms: targets, dryRun: run.dryRun, force: true });
+        return { ok: true, data: { runId: result.runId, results: result.results } };
+      } finally {
+        this.activeTasks--;
+      }
+    }
+
     // 自检：各平台选择器命中与鉴权状态
     if (pathname === '/api/doctor' && req.method === 'POST') {
       const body = await readJson<{ platforms?: PlatformId[] }>(req);
@@ -358,24 +413,26 @@ export class WebServer {
       }
     }
 
-    // 平台列表与鉴权状态
+    // 平台列表与鉴权状态：各平台并行实测（逐个串行会让页面空等 20s+）
     if (pathname === '/api/platforms' && req.method === 'GET') {
-      const platforms = [];
-      for (const p of ALL_PLATFORMS) {
-        const adapter = getAdapter(p);
-        const auth = await platformAuthStatus(p);
-        platforms.push({
-          id: p,
-          implemented: implementedPlatforms().includes(p),
-          version: adapter?.version,
-          hasCredential: hasCredential(p),
-          capabilities: adapter?.capabilities,
-          authStatus: auth.authStatus,
-          message: auth.message,
-          recovery: auth.recovery,
-        });
-      }
-      return { ok: true, data: platforms };
+      const implemented = implementedPlatforms();
+      const auths = await Promise.all(ALL_PLATFORMS.map((p) => platformAuthStatus(p)));
+      return {
+        ok: true,
+        data: ALL_PLATFORMS.map((p, i) => {
+          const adapter = getAdapter(p);
+          return {
+            id: p,
+            implemented: implemented.includes(p),
+            version: adapter?.version,
+            hasCredential: hasCredential(p),
+            capabilities: adapter?.capabilities,
+            authStatus: auths[i].authStatus,
+            message: auths[i].message,
+            recovery: auths[i].recovery,
+          };
+        }),
+      };
     }
 
     // 设置凭据（手动兜底）
@@ -451,4 +508,10 @@ function readJson<T>(req: http.IncomingMessage): Promise<T> {
       }
     });
   });
+}
+
+/** 去掉 leading frontmatter，仅保留正文供预览渲染 */
+function stripFrontmatter(content: string): string {
+  const m = content.match(/^---\r?\n[\s\S]*?\r?\n---\r?\n?/);
+  return m ? content.slice(m[0].length) : content;
 }

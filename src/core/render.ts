@@ -112,6 +112,21 @@ export async function renderHtml(
   return String(file);
 }
 
+/**
+ * 轻量正文预览渲染（无素材替换、无平台特化处理）。
+ * 输出仅用于 Web 预览：前端放入 sandbox iframe（不授予脚本权限）展示，原始 HTML 不会执行脚本。
+ */
+export async function renderPreviewHtml(body: string): Promise<string> {
+  const processor = unified()
+    .use(remarkParse)
+    .use(remarkGfm)
+    .use(remarkRehype, { allowDangerousHtml: true })
+    .use(rehypeRaw)
+    .use(rehypeStringify, { allowDangerousHtml: true });
+  const file = await processor.process(body);
+  return String(file);
+}
+
 /** 渲染为原生 Markdown（掘金/CSDN），在 AST 层替换素材 URL，代码块不参与公式替换 */
 export function renderMarkdown(
   article: Article,

@@ -1,4 +1,11 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
+
+// 本文件只验证注册与配置，不应因本机存在真实凭据而启动真实浏览器实测会话
+vi.mock('../../src/auth/credentials.js', () => ({
+  getCredential: () => null,
+  hasCredential: () => false,
+}));
+
 import { getAdapter, implementedPlatforms, listAdapters } from '../../src/adapters/index.js';
 import { detectSaved } from '../../src/adapters/browser-base.js';
 import { JUEJIN_CONFIG } from '../../src/adapters/juejin.js';
@@ -32,15 +39,12 @@ describe('平台适配器注册', () => {
     }
   });
 
-  it('未登录时 checkAuth 给出恢复动作', { timeout: 120000 }, async () => {
-    // 测试环境无真实凭据（隔离 HOME 由测试框架默认），应返回未登录且带 recovery
-    // 注意：本机存在真实凭据时会逐平台启动 headless Chrome 实测会话并等待编辑器就绪元素，默认超时不够
+  it('未登录时 checkAuth 给出恢复动作', async () => {
     for (const p of BROWSER_PLATFORMS) {
       const r = await getAdapter(p)!.checkAuth();
-      // 有凭据的环境会 ok:true；无论哪种，message 必须存在
-      expect(typeof r.message).toBe('string');
-      expect(r.message.length).toBeGreaterThan(0);
-      if (!r.ok) expect(r.recovery).toContain('--browser');
+      expect(r.ok).toBe(false);
+      expect(r.message).toContain('未登录');
+      expect(r.recovery).toContain('--browser');
     }
   });
 

@@ -16,13 +16,38 @@ describe('Web UI 接线结构', () => {
     expect(new Set(ids).size).toBe(ids.length);
   });
 
-  it('JS 里接了 publish、doctor、轮询与凭据清除接口', () => {
+  it('JS 里接了 publish、doctor、retry、轮询与凭据清除接口', () => {
     const html = renderPage('token');
     expect(html).toContain("'/api/publish'");
     expect(html).toContain("'/api/doctor'");
+    expect(html).toContain("'/api/retry'");
     expect(html).toContain("'/api/status?runId='");
     expect(html).toContain("'/api/credential'");
     expect(html).toContain("method:'DELETE'");
+  });
+
+  it('生产级增强：文章搜索、逐平台确认勾选、重试与骨架屏', () => {
+    const html = renderPage('token');
+    expect(html).toContain('id="article-search"');
+    expect(html).toContain('id="btn-retry"');
+    expect(html).toContain('pick-plat');
+    expect(html).toContain('pick-all');
+    expect(html).toContain('skel-item');
+    expect(html).toContain('data-retry=');
+  });
+
+  it('生产级增强：预览、防丢稿、主题、通知与统计', () => {
+    const html = renderPage('token');
+    expect(html).toContain("'/api/render'");
+    expect(html).toContain("'/api/retry'");
+    expect(html).toContain('id="preview-frame"');
+    expect(html).toContain('sandbox=""');
+    expect(html).toContain('mdpub-draft:');
+    expect(html).toContain('draft-restore');
+    expect(html).toContain("data-theme");
+    expect(html).toContain('Notification');
+    expect(html).toContain('id="stat-grid"');
+    expect(html).toContain('btn-export-log');
   });
 
   it('一键发布闭环覆盖轮询竞态、force 透传与状态汇总', () => {
