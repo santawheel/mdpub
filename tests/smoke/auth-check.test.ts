@@ -26,7 +26,15 @@ vi.mock('playwright-core', () => ({
       newContext: async () => ({
         newPage: async () => ({
           goto: async () => {},
+          waitForLoadState: async () => {},
           url: () => harness.url,
+          locator: () => ({
+            first: () => ({
+              // 模拟会话失效跳登录页后编辑器元素永不出现
+              waitFor: async () => { if (/login|passport/.test(harness.url)) throw new Error('not visible'); },
+              isVisible: async () => !/login|passport/.test(harness.url),
+            }),
+          }),
           close: async () => {},
         }),
         close: async () => {},
@@ -37,7 +45,6 @@ vi.mock('playwright-core', () => ({
 }));
 
 import { clearAuthCache } from '../../src/auth/auth-cache.js';
-import { CnblogsAdapter } from '../../src/adapters/cnblogs.js';
 import { getAdapter } from '../../src/adapters/index.js';
 
 describe('凭据有效性实测', () => {
@@ -45,21 +52,6 @@ describe('凭据有效性实测', () => {
     harness.cred = null;
     harness.url = 'https://juejin.cn/editor';
     harness.callArgs.length = 0;
-  });
-
-  it('博客园 checkAuth 传入真实 username 和 token', async () => {
-    harness.cred = { blogName: 'myblog', username: 'real-user', token: 'real-token' };
-    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValue(
-      new Response('<methodResponse><value><string>ok</string></value></methodResponse>', { status: 200 }),
-    );
-
-    const result = await new CnblogsAdapter().checkAuth();
-    const body = fetchSpy.mock.calls[0][1]?.body as string;
-
-    expect(result.ok).toBe(true);
-    expect(body).toContain('<![CDATA[real-user]]>');
-    expect(body).toContain('<![CDATA[real-token]]>');
-    fetchSpy.mockRestore();
   });
 
   it('浏览器 checkAuth 检测到跳登录页返回失效', async () => {

@@ -35,7 +35,7 @@ function nodeText(node: unknown): string {
 }
 
 /**
- * 渲染为 HTML（知乎/公众号/博客园）。
+ * 渲染为 HTML（知乎/公众号等富文本平台）。
  * - 本地图片替换为平台图床 URL
  * - Mermaid 代码块替换为预渲染 PNG
  * - LaTeX 公式替换为预渲染 PNG（AST 层，避免 HTML 转义导致键不匹配）

@@ -138,6 +138,23 @@ async function firstLocator(page: Page, selectors: string[]) {
   return null;
 }
 
+/**
+ * 依次用每个选择器做短超时真实点击，命中即返回；全部失败返回 null。
+ * firstLocator 只能确认元素存在，无法发现"存在但点击卡死"的情况
+ * （如 CodeMirror 的隐藏 textarea，点击会卡到默认 30s 超时），
+ * 所以需要点击的元素必须真实点一下才知道能不能用。
+ */
+async function clickFirstWorkable(page: Page, selectors: string[], timeoutMs = 8000) {
+  for (const sel of selectors) {
+    const loc = page.locator(sel).first();
+    try {
+      await loc.click({ timeout: timeoutMs });
+      return { locator: loc, selector: sel };
+    } catch { /* 点不动，试下一个选择器 */ }
+  }
+  return null;
+}
+
 export class BrowserAdapter implements Adapter {
   readonly id: PlatformId;
   readonly version: string;
@@ -198,9 +215,24 @@ export class BrowserAdapter implements Adapter {
       const context = await browser.newContext({ storageState: storageState as never });
       const page = await context.newPage();
       await page.goto(this.cfg.editorUrl, { waitUntil: 'domcontentloaded', timeout: 15000 });
+      // 公众号等平台会话失效时先跳 loginpage 再落回后台首页，最终 URL 不含 login，
+      // 仅查 URL 会误判；必须等重定向落定后确认编辑器就绪元素真实出现才算有效
+      try { await page.waitForLoadState('load', { timeout: 8000 }); } catch { /* 慢加载不致命 */ }
+      await new Promise((r) => setTimeout(r, 1200));
       const url = page.url();
-      if (/login|signin|passport/i.test(url)) {
+      if (/login|signin|passport|loginpage/i.test(url)) {
         return { ok: false, message: `${this.cfg.name} 会话已失效（跳转到登录页）`, recovery };
+      }
+      let ready = false;
+      for (const sel of this.cfg.readySelectors) {
+        try {
+          await page.locator(sel).first().waitFor({ state: 'visible', timeout: 6000 });
+          ready = true;
+          break;
+        } catch { /* 试下一个就绪标志 */ }
+      }
+      if (!ready) {
+        return { ok: false, message: `${this.cfg.name} 会话已失效或编辑器加载失败（最终落在 ${page.url()}）`, recovery };
       }
       const result: AuthResult = {
         ok: true,
@@ -257,7 +289,7 @@ export class BrowserAdapter implements Adapter {
         }
       }
       const url = page.url();
-      const loginExpired = /login|signin|passport/i.test(url);
+      const loginExpired = /login|signin|passport|loginpage/i.test(url);
       const matched: Record<string, string[]> = {};
       const groups: Array<[string, string[]]> = [
         ['标题', this.cfg.titleSelectors],
@@ -395,7 +427,7 @@ export class BrowserAdapter implements Adapter {
         }
       } catch (e) {
         const url = page.url();
-        if (/login|signin|passport/i.test(url)) {
+        if (/login|signin|passport|loginpage/i.test(url)) {
           throw new Error(`${this.cfg.name} 登录态已失效（跳转到 ${url}），请重新执行 mdpub login ${this.cfg.platform} --browser`);
         }
         throw e;
@@ -411,18 +443,29 @@ export class BrowserAdapter implements Adapter {
       if (!titleLoc) throw new Error(`找不到标题输入框（尝试：${this.cfg.titleSelectors.join(', ')}）`);
       if (this.cfg.activateTitle) {
         const disp = await firstLocator(page, ['.article-bar__title-display']);
-        if (disp) await disp.click();
+        // 激活只是 best-effort：点不动不阻塞建草稿
+        if (disp) await disp.click({ timeout: 8000 }).catch(() => {});
       }
       await titleLoc.fill(payload.title);
 
-      // 正文
-      const bodyLoc = await firstLocator(page, this.cfg.bodySelectors);
-      if (!bodyLoc) throw new Error(`找不到正文编辑区（尝试：${this.cfg.bodySelectors.join(', ')}）`);
-      await bodyLoc.click();
+      // 正文：CodeMirror（掘金/CSDN）不接受 fill 的 value 赋值——
+      // fill 会"成功"但编辑器视图仍是空的，必须走实例 API 或真实键盘输入
       if (this.cfg.bodyMode === 'markdown' || this.cfg.bodyMode === 'html-text') {
-        await bodyLoc.fill(payload.body);
+        const cmFilled = await this.fillCodeMirror(page, payload.body);
+        if (!cmFilled) {
+          const bodyClicked = await clickFirstWorkable(page, this.cfg.bodySelectors);
+          if (!bodyClicked) throw new Error(`找不到可点击的正文编辑区（尝试：${this.cfg.bodySelectors.join(', ')}）`);
+          try {
+            await bodyClicked.locator.fill(payload.body, { timeout: 15000 });
+          } catch {
+            // fill 不可用时元素已聚焦，改用 insertText 逐字输入
+            await page.keyboard.insertText(payload.body);
+          }
+        }
       } else {
         // 富文本：用剪贴板合成 text/html 粘贴，保留格式
+        const bodyClicked = await clickFirstWorkable(page, this.cfg.bodySelectors);
+        if (!bodyClicked) throw new Error(`找不到可点击的正文编辑区（尝试：${this.cfg.bodySelectors.join(', ')}）`);
         await pasteHtml(page, payload.body);
       }
 
@@ -602,6 +645,34 @@ export class BrowserAdapter implements Adapter {
       }
     }
     return { ok: true, status: 'draft', message: `${this.cfg.name} 草稿已写入，请在平台草稿箱人工核对后发表` };
+  }
+
+  /**
+   * CodeMirror 正文写入（掘金/CSDN 编辑器）。
+   * 隐藏 textarea 的点击会卡死、fill 的 value 赋值会被编辑器无视，
+   * 所以优先用 CM5 实例 API（包装节点上挂有 CodeMirror 属性）；
+   * 失败再降级为点击容器聚焦 + 真实键盘输入。
+   * @returns true 表示页面存在 CodeMirror 且内容已写入；false 表示不是 CodeMirror 页面
+   */
+  private async fillCodeMirror(page: Page, body: string): Promise<boolean> {
+    let hasCm = false;
+    try { hasCm = (await page.locator('.CodeMirror').first().count()) > 0; } catch { return false; }
+    if (!hasCm) return false;
+    const viaApi = await page.evaluate((text) => {
+      const el = document.querySelector('.CodeMirror') as unknown as
+        { CodeMirror?: { setValue: (v: string) => void; getValue: () => string } } | null;
+      if (el?.CodeMirror) {
+        el.CodeMirror.setValue(text);
+        return el.CodeMirror.getValue().length > 0;
+      }
+      return false;
+    }, body).catch(() => false);
+    if (viaApi) return true;
+    // 兜底：点击容器聚焦后用真实键盘输入
+    const clicked = await clickFirstWorkable(page, ['.CodeMirror'], 5000);
+    if (!clicked) return false;
+    await page.keyboard.insertText(body);
+    return true;
   }
 }
 

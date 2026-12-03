@@ -1,6 +1,6 @@
 /**
  * 浏览器引导登录：有头浏览器打开平台登录页，用户手动登录（扫码/账密），
- * 工具检测登录成功后导出会话凭据（storageState / MetaWeblog token）加密保存。
+ * 工具检测登录成功后导出会话凭据（storageState）加密保存。
  *
  * 设计原则：
  * - 不代替用户过验证码 / 风控（那是"确认操作者是人"的边界，脚本硬闯会害账号）。
@@ -31,12 +31,6 @@ export interface LoginGuideConfig {
 }
 
 const CONFIG: Record<PlatformId, LoginGuideConfig> = {
-  cnblogs: {
-    loginUrl: 'https://account.cnblogs.com/signin?returnUrl=https%3A%2F%2Fi.cnblogs.com%2Fsettings',
-    successUrl: [/i\.cnblogs\.com/],
-    loginUrlHint: /account\.cnblogs\.com\/signin/,
-    hint: '在弹出的浏览器里用博客园账号登录；登录成功后会自动进入设置页抓取 MetaWeblog 令牌。',
-  },
   juejin: {
     loginUrl: 'https://juejin.cn/login',
     successCookies: ['sessionid', 'sessionid_ss'],
@@ -86,8 +80,6 @@ export function findChromePath(): string | undefined {
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 type Browser = import('playwright-core').Browser;
-type BrowserContext = import('playwright-core').BrowserContext;
-type Page = import('playwright-core').Page;
 
 /**
  * 执行引导登录。有头浏览器打开登录页，轮询检测成功信号，导出凭据并加密保存。
@@ -184,17 +176,8 @@ export async function guideLogin(
       return { platform, state: 'cancelled', message: msg };
     }
 
-    if (platform === 'cnblogs') {
-      const result = await grabCnblogsCredentials(page, context);
-      if (!result.ok) {
-        keepOpen = opts.keepOpenOnFail ?? false;
-        onStatus({ platform, state: 'failed', message: result.message, detail: result.detail });
-        return { platform, state: 'failed', message: result.message, detail: result.detail };
-      }
-    } else {
-      const state = await context.storageState();
-      setCredential(platform, { storageState: JSON.stringify(state), loggedInAt: new Date().toISOString() });
-    }
+    const state = await context.storageState();
+    setCredential(platform, { storageState: JSON.stringify(state), loggedInAt: new Date().toISOString() });
 
     const msg = `${platform} 凭据已加密保存到本机`;
     onStatus({ platform, state: 'success', message: msg });
@@ -217,74 +200,5 @@ export async function guideLogin(
     return { platform, state: 'failed', message: msg };
   } finally {
     if (!keepOpen) await browser.close().catch(() => {});
-  }
-}
-
-/** 从博客园设置页文本中提取 MetaWeblog 三件套（纯函数，便于测试） */
-export function parseCnblogsCredentials(bodyText: string): { blogName: string; token: string; username: string } {
-  let blogName = '';
-  const endpointMatch = bodyText.match(/rpc\.cnblogs\.com\/metaweblog\/([A-Za-z0-9_-]+)/);
-  if (endpointMatch) blogName = endpointMatch[1];
-
-  let token = '';
-  const tokenMatch = bodyText.match(/(?:访问令牌|Token)[^\n]{0,40}?([A-Za-z0-9_-]{32,64})/i)
-    || bodyText.match(/\b([0-9a-f]{32,64})\b/i);
-  if (tokenMatch) token = tokenMatch[1];
-
-  let username = blogName;
-  const userMatch = bodyText.match(/(?:用户名|账号|User Name)[：:\s]{1,4}([A-Za-z0-9_.-]{3,40})/i);
-  if (userMatch) username = userMatch[1];
-
-  return { blogName, token, username };
-}
-
-/** 博客园：从设置页抓取 MetaWeblog 三件套 */
-async function grabCnblogsCredentials(
-  page: Page,
-  context: BrowserContext,
-): Promise<{ ok: boolean; message: string; detail?: string }> {
-  try {
-    // 登录跳转通常已到设置页；若无则主动导航
-    if (!/i\.cnblogs\.com/.test(page.url())) {
-      await page.goto('https://i.cnblogs.com/settings', { waitUntil: 'domcontentloaded', timeout: 30000 });
-    }
-    await sleep(1000);
-
-    // 尝试勾选「允许 MetaWeblog 博客客户端访问」并保存（若存在且未勾选）
-    try {
-      const labels = await page.locator('label, span, div').filter({ hasText: /MetaWeblog/i }).all();
-      for (const label of labels.slice(0, 5)) {
-        const box = label.locator('input[type=checkbox]').first();
-        if (await box.count() && !(await box.isChecked())) {
-          await box.check({ force: true }).catch(() => {});
-          const btn = page.locator('button, input[type=submit]').filter({ hasText: /保存|提交|Save/i }).first();
-          if (await btn.count()) await btn.click().catch(() => {});
-          await sleep(1200);
-          break;
-        }
-      }
-    } catch {
-      // 自动勾选失败不致命，继续尝试从页面文本抓取
-    }
-
-    const bodyText = await page.locator('body').innerText().catch(() => '');
-    const { blogName, token, username } = parseCnblogsCredentials(bodyText);
-
-    if (!blogName || !token) {
-      const missing = [!blogName && '博客名(blogName)', !token && '访问令牌(token)'].filter(Boolean).join('、');
-      return {
-        ok: false,
-        message: `未能从设置页自动抓取：${missing}`,
-        detail: '请在设置页勾选「允许 MetaWeblog 博客客户端访问」并显示令牌后重新连接，或手动执行 mdpub login cnblogs 配置。',
-      };
-    }
-
-    setCredential('cnblogs', { blogName, username, token, loggedInAt: new Date().toISOString() });
-    // 同时存一份会话，便于后续扩展网页端操作
-    const state = await context.storageState();
-    setCredential('cnblogs', { storageState: JSON.stringify(state) });
-    return { ok: true, message: `博客园凭据已保存（博客名：${blogName}）` };
-  } catch (e) {
-    return { ok: false, message: `抓取博客园凭据失败：${(e as Error).message}` };
   }
 }

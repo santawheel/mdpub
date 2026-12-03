@@ -81,7 +81,7 @@ describe('三轮功能测试回归', () => {
     const hashes = manifest.assets.map((a) => a.hash);
 
     const html = await Promise.resolve(buildPayload(
-      article, 'cnblogs', { markdown: false, externalLinkOutsideBody: false }, urls, hashMap, hashes,
+      article, 'juejin', { markdown: false, externalLinkOutsideBody: false }, urls, hashMap, hashes,
     ));
     const md = await Promise.resolve(buildPayload(
       article, 'juejin', { markdown: true, externalLinkOutsideBody: false }, urls, hashMap, hashes,
@@ -111,22 +111,22 @@ describe('三轮功能测试回归', () => {
   });
 
   it('R6 confirm 缺 runId / 不存在的 run 返回明确错误', async () => {
-    expect((await confirmRun('', ['cnblogs'], true)).ok).toBe(false);
-    const r = await confirmRun('run_definitely_missing_000', ['cnblogs'], true);
+    expect((await confirmRun('', ['juejin'], true)).ok).toBe(false);
+    const r = await confirmRun('run_definitely_missing_000', ['juejin'], true);
     expect(r.ok).toBe(false);
     expect(r.error).toContain('运行不存在');
   });
 
   it('R7 confirm 演练不改动 DB 状态，公众号自动跳过', async () => {
     const { article } = parseArticle(richPath);
-    const run = await runPipeline(article, { dryRun: true, force: false, platforms: ['cnblogs'] });
-    const result = await confirmRun(run.runId, ['cnblogs', 'wechat'], true);
+    const run = await runPipeline(article, { dryRun: true, force: false, platforms: ['juejin'] });
+    const result = await confirmRun(run.runId, ['juejin', 'wechat'], true);
 
     expect(result.ok).toBe(true);
     expect(result.results.wechat?.status).toBe('skipped');
-    expect(result.results.cnblogs?.status).toBe('dryrun');
+    expect(result.results.juejin?.status).toBe('dryrun');
 
-    const task = getTasks(run.runId).find((t) => t.platform === 'cnblogs');
+    const task = getTasks(run.runId).find((t) => t.platform === 'juejin');
     expect(task?.status).toBe('awaiting_confirm'); // 演练后状态不变
   }, 15_000);
 

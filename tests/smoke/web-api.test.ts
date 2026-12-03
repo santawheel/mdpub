@@ -56,7 +56,7 @@ vi.mock('../../src/store/db.js', () => ({
   getRun: (id: string) => id === 'dry-run'
     ? { id: 'dry-run', dryRun: true, articlePath }
     : { id, dryRun: false, status: harness.runStatus, articlePath },
-  getTasks: () => [{ platform: 'cnblogs', status: harness.runStatus, error: harness.taskError }],
+  getTasks: () => [{ platform: 'juejin', status: harness.runStatus, error: harness.taskError }],
   updateRunStatus: (_id: string, status: string) => { harness.runStatus = status; },
   updateTask: (_id: string, _platform: string, fields: { error?: string }) => {
     harness.taskError = fields.error ?? '';
@@ -76,10 +76,10 @@ vi.mock('../../src/auth/credentials.js', () => ({
 }));
 
 vi.mock('../../src/adapters/index.js', () => ({
-  ALL_PLATFORMS: ['cnblogs'],
-  implementedPlatforms: () => ['cnblogs'],
+  ALL_PLATFORMS: ['juejin'],
+  implementedPlatforms: () => ['juejin'],
   getAdapter: () => ({
-    id: 'cnblogs',
+    id: 'juejin',
     version: '1.0.0',
     capabilities: {},
     checkAuth: async () => ({ ok: true, message: 'ok' }),
@@ -128,7 +128,7 @@ describe('Web API 异步发布与自检', () => {
 
   it('publish 返回 runId 并后台调用 publishAll', async () => {
     const token = await csrf();
-    const res = await post('/api/publish', { name: 'api.md', platforms: ['cnblogs'], force: true }, token);
+    const res = await post('/api/publish', { name: 'api.md', platforms: ['juejin'], force: true }, token);
     const json = await res.json();
 
     expect(res.status).toBe(200);
@@ -142,7 +142,7 @@ describe('Web API 异步发布与自检', () => {
     const token = await csrf();
     harness.createdRuns.length = 0;
     harness.publishShouldFail = true;
-    const res = await post('/api/publish', { name: 'api.md', platforms: ['cnblogs'] }, token);
+    const res = await post('/api/publish', { name: 'api.md', platforms: ['juejin'] }, token);
     expect(res.status).toBe(200);
 
     await new Promise((resolve) => setTimeout(resolve, 20));
@@ -154,19 +154,19 @@ describe('Web API 异步发布与自检', () => {
 
   it('doctor 返回选择器命中与鉴权状态', async () => {
     const token = await csrf();
-    const res = await post('/api/doctor', { platforms: ['cnblogs'] }, token);
+    const res = await post('/api/doctor', { platforms: ['juejin'] }, token);
     const json = await res.json();
 
     expect(res.status).toBe(200);
     expect(json.data[0]).toMatchObject({
-      platform: 'cnblogs', ok: true, authStatus: 'valid', missing: [],
+      platform: 'juejin', ok: true, authStatus: 'valid', missing: [],
     });
     expect(json.data[0].matched['标题']).toContain('#title');
   });
 
   it('confirm 拒绝演练 run 的真实模式', async () => {
     const token = await csrf();
-    const res = await post('/api/confirm', { runId: 'dry-run', platforms: ['cnblogs'], dryRun: false }, token);
+    const res = await post('/api/confirm', { runId: 'dry-run', platforms: ['juejin'], dryRun: false }, token);
     const json = await res.json();
 
     expect(res.status).toBe(400);

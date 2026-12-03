@@ -65,7 +65,6 @@ vi.mock('playwright-core', () => ({
 
 import type { Asset } from '../../src/core/types.js';
 import { BrowserAdapter, isUploadResponse, parseUploadResponse, type BrowserAdapterConfig } from '../../src/adapters/browser-base.js';
-import { CnblogsAdapter } from '../../src/adapters/cnblogs.js';
 import { findOversizedAssets } from '../../src/assets/prerender.js';
 
 function asset(hash: string, localPath: string): Asset {
@@ -112,15 +111,13 @@ describe('素材上传失败即阻断', () => {
     expect(result.abc123).toBe('https://cdn.example.com/a.png');
   });
 
-  it('博客园单个素材上传失败时抛出汇总错误', async () => {
-    harness.cred = { blogName: 'b', username: 'u', token: 't' };
-    const spy = vi.spyOn(globalThis, 'fetch').mockResolvedValue(
-      new Response('<methodResponse><fault><value><string>fail</string></value></fault></methodResponse>', { status: 200 }),
-    );
-
-    await expect(new CnblogsAdapter().uploadAssets([asset('hashfail', '/tmp/a.png')]))
+  it('上传响应含失败条目时抛出汇总错误', async () => {
+    harness.responseUrl = 'https://cdn.example.com/error';
+    harness.responseBody = '{"message":"upload failed"}';
+    harness.uploadSelectorFound = true;
+    const adapter = new BrowserAdapter(config);
+    await expect(adapter.uploadAssets([asset('hashfail', '/tmp/a.png')], {} as never))
       .rejects.toThrow(/hashfail/);
-    spy.mockRestore();
   });
 
   it('findOversizedAssets 找出超过 2MB 的素材', () => {

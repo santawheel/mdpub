@@ -24,16 +24,15 @@ process.env.MDPUB_CREDENTIAL_STORE = 'file';
 
 import { createRun, updateTask, getTask, putAssetUrl, getAssetUrl, getDb } from '../../src/store/db.js';
 import { withArticleLock } from '../../src/core/lock.js';
-import { extractTitles } from '../../src/adapters/cnblogs.js';
 
 describe('工程健壮性', () => {
   it('状态机强制校验：拒绝 planned → published 的跳跃迁移', () => {
     const runId = `robust-${Date.now()}`;
-    createRun(runId, '/tmp/a.md', 'hash', ['cnblogs']);
-    expect(() => updateTask(runId, 'cnblogs', { status: 'published' })).toThrow(/非法状态迁移/);
-    expect(getTask(runId, 'cnblogs')?.status).toBe('planned');
-    updateTask(runId, 'cnblogs', { status: 'rendering' });
-    expect(getTask(runId, 'cnblogs')?.status).toBe('rendering');
+    createRun(runId, '/tmp/a.md', 'hash', ['juejin']);
+    expect(() => updateTask(runId, 'juejin', { status: 'published' })).toThrow(/非法状态迁移/);
+    expect(getTask(runId, 'juejin')?.status).toBe('planned');
+    updateTask(runId, 'juejin', { status: 'rendering' });
+    expect(getTask(runId, 'juejin')?.status).toBe('rendering');
   });
 
   it('文章级互斥锁：同一篇文章的第二个 run 被拒绝', async () => {
@@ -52,15 +51,5 @@ describe('工程健壮性', () => {
     getDb().prepare('UPDATE asset_urls SET created_at = ? WHERE platform = ? AND hash = ?')
       .run(new Date(Date.now() - 31 * 24 * 3600 * 1000).toISOString(), 'juejin', 'old-hash');
     expect(getAssetUrl('juejin', 'old-hash')).toBeNull();
-  });
-
-  it('XML 查重按完整标题解析，不被子串误判', () => {
-    const xml = `<array><data>
-      <value><struct><member><name>title</name><value><string>一次写作五处分发</string></value></member></struct></value>
-      <value><struct><member><name>title</name><value><string>另一个标题</string></value></member></struct></value>
-    </data></array>`;
-    const titles = extractTitles(xml);
-    expect(titles).toEqual(['一次写作五处分发', '另一个标题']);
-    expect(titles).not.toContain('一次写作');
   });
 });

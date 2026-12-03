@@ -1,4 +1,5 @@
 import { describe, it, expect } from 'vitest';
+import vm from 'node:vm';
 import { renderPage } from '../../src/web/page.js';
 
 describe('Web UI 接线结构', () => {
@@ -40,5 +41,14 @@ describe('Web UI 接线结构', () => {
     expect(html).toContain('state.runId!==runId');
     expect(html).toContain('state.pollTimer!==timer');
     expect(html).toContain('s.data.run.dryRun');
+  });
+
+  it('页面内联 JS 语法有效', () => {
+    const html = renderPage('token');
+    const scripts = [...html.matchAll(/<script(?:\s[^>]*)?>([\s\S]*?)<\/script>/gi)].map((m) => m[1]);
+    expect(scripts.length).toBeGreaterThan(0);
+    scripts.forEach((script, index) => {
+      expect(() => new vm.Script(script), `inline script ${index}`).not.toThrow();
+    });
   });
 });

@@ -1,8 +1,8 @@
 # mdpub
 
-一次写作，五处分发：把一份 Markdown 发布到博客园、稀土掘金、CSDN、知乎、微信公众号。
+一次写作，四处分发：把一份 Markdown 发布到稀土掘金、CSDN、知乎、微信公众号。
 
-> 当前版本：v0.2.0。博客园走 MetaWeblog API 真实发表；掘金 / CSDN / 知乎 / 公众号在你自己的浏览器会话下自动建草稿并尝试发表，失败时明确降级为 `manual-required` 或 `failed`，不谎报 `published`。公式与流程图已接入真实渲染。CI 在 Node 22 / 24 双版本执行版本一致性、lint、类型检查、测试与构建。
+> 当前版本：v0.3.0。掘金 / CSDN / 知乎 / 公众号在你自己的浏览器会话下自动建草稿并尝试发表，失败时明确降级为 `manual-required` 或 `failed`，不谎报 `published`。公式与流程图已接入真实渲染。CI 在 Node 22 / 24 双版本执行版本一致性、lint、类型检查、测试与构建。
 
 ## 形态
 
@@ -16,7 +16,6 @@
 
 | 平台 | 登录方式 | 建草稿 | 发表 | 素材 |
 | --- | --- | --- | --- | --- |
-| 博客园 | 浏览器引导抓 MetaWeblog 令牌（或手填） | MetaWeblog API | **工具可真实发表**（`confirm --live`） | 上传到博客园图床，失败即阻断 |
 | 稀土掘金 | 浏览器引导存 `storageState` | Playwright 编辑器 | 会话自动发表，明确回读成功才标 `published` | 编辑器上传，失败即阻断 |
 | CSDN | 浏览器引导存 `storageState` | Playwright 编辑器 | 会话自动发表，明确回读成功才标 `published` | 编辑器上传，失败即阻断 |
 | 知乎 | 浏览器引导存 `storageState` | Playwright 编辑器 | 会话自动发表，明确回读成功才标 `published` | 编辑器上传，失败即阻断 |
@@ -29,7 +28,7 @@
 1. 只操作你自己的账号，不做互动自动化，不替你过验证码 / 风控。
 2. 同一篇文章在同一平台只发一次：文章级文件锁 + 平台侧精确查重 + 状态机迁移校验。
 3. `run` 与 `confirm` 默认 dry-run；dry-run **不发任何网络请求**，素材用本地 data URI 内联预览。
-4. 演练运行永远不能真实确认；真实发表必须显式选择真实模式。博客园走 API，其余四家走会话自动发表；遇到验证码、风控或回读失败立即失败并给出恢复动作，不做绕过。
+4. 演练运行永远不能真实确认；真实发表必须显式选择真实模式。四家平台均走会话自动发表；遇到验证码、风控或回读失败立即失败并给出恢复动作，不做绕过。
 5. 凭据 AES-256-GCM 加密，主密钥优先存系统钥匙串；文件仅存本机 `~/.mdpub/credentials.enc.json`，不进 git、不经过第三方服务器。
 6. Web 只绑回环地址，所有写操作要求 CSRF token 与同源校验。
 
@@ -44,23 +43,22 @@ node dist/cli/index.js web          # 打开 http://127.0.0.1:4317
 
 # 或 CLI（默认演练，不碰网络）
 node dist/cli/index.js platforms
-node dist/cli/index.js validate demo.md -p cnblogs
-node dist/cli/index.js run demo.md -p cnblogs          # dry-run 演练
+node dist/cli/index.js validate demo.md -p juejin
+node dist/cli/index.js run demo.md -p juejin          # dry-run 演练
 node dist/cli/index.js preview <runId>                 # 确认单：核对每平台将发什么
 node dist/cli/index.js confirm <runId>                 # 演练确认
 node dist/cli/index.js status <runId>
 node dist/cli/index.js doctor --deep                   # 用真实登录态验证选择器是否失效
 
 # 首次登录（推荐）：弹浏览器引导登录，自动抓取凭据
-node dist/cli/index.js login cnblogs --browser
 node dist/cli/index.js login juejin --browser
 # Web 用户：侧栏「平台登录 → 连接」
 
 # 手动兜底
-node dist/cli/index.js login cnblogs --set blogName=我的博客 --set username=xxx --set token=xxx
+node dist/cli/index.js login juejin --set storageState='{"cookies":[],"origins":[]}'
 
 # 真正发布：显式 --live（需已配置有效凭据）
-node dist/cli/index.js run demo.md -p cnblogs --live
+node dist/cli/index.js run demo.md -p juejin --live
 node dist/cli/index.js confirm <runId> --live
 ```
 
@@ -71,8 +69,7 @@ Web 主按钮是「一键发布」：真实建草稿并自动确认，返回 run
 点「连接」后弹出本机浏览器窗口，你亲自扫码或账密登录，工具检测到登录成功后自动抓取会话加密保存。
 
 - 掘金 / CSDN / 知乎 / 公众号：导出 `storageState`（Cookie + localStorage）。
-- 博客园：登录后自动进入设置页，尝试勾选「允许 MetaWeblog 客户端访问」并抓取令牌与博客名；抓取失败会提示手动兜底。
-- 若引导失败，可用 `login <platform> --set` 手动填字段；Web 侧栏底部也有「手动填凭据」入口（浏览器平台统一填 `storageState` JSON），并可下拉选择平台清除凭据。
+- 若引导失败，可用 `login <platform> --set` 手动填字段；Web 侧栏底部也有「手动填凭据」入口（统一填 `storageState` JSON），并可下拉选择平台清除凭据。
 - Web 平台状态会区分「已验证 / 已失效 / 未配置 / 待验证」，凭据失效时给出重新登录或清除凭据的恢复动作。
 
 **平台改版自检**：`doctor --deep` 或 Web「自检」无头打开各平台编辑器，逐项验证标题/正文/保存、发布按钮、二次确认与素材上传选择器是否命中，并报告鉴权状态。报告写到 `.data/selfcheck/<platform>.json`。若失效，编辑 `config/adapters.json` 覆盖选择器，无需改代码：
@@ -114,11 +111,11 @@ MCP 暴露 6 个工具：`mdpub_validate / mdpub_doctor / mdpub_run / mdpub_prev
 
 ```yaml
 ---
-title: 用 Markdown 打通五个发布平台
+title: 用 Markdown 打通四个发布平台
 tags: [Python, 自动化, Markdown]
 cover: ./assets/cover.png
 platforms:
-  cnblogs: { category: Markdown, author: 邓晓红 }
+  juejin: { author: 邓晓红 }
 ---
 ```
 
@@ -139,7 +136,7 @@ platforms:
 ```
 src/
   core/          解析校验、渲染、状态机、并发锁、manifest、调度、confirm
-  adapters/      cnblogs（MetaWeblog）+ juejin/csdn/zhihu/wechat（浏览器会话自动发表）
+  adapters/      juejin/csdn/zhihu/wechat（浏览器会话自动发表）
                  browser-base.ts 共享基类，selfCheck 做选择器自检
   assets/        素材清单、语义键、KaTeX/Mermaid 真实渲染、URL 缓存
   auth/          凭据加密、系统钥匙串主密钥、浏览器引导登录
@@ -178,5 +175,4 @@ CI（`.github/workflows/ci.yml`）在 Node 22 / 24 双版本跑完以上全部�
 - **浏览器适配器未经你的真实账号端到端实测**：dry-run、接口契约与选择器自检已覆盖，但真实建草稿需用你自己的登录态。请先用 `doctor --deep` 验证，再发一篇测试草稿。
 - 平台前端改版后选择器可能失效；用 `doctor --deep` 定位，改 `config/adapters.json` 即可，无需发版。
 - 公众号无开放的第三方自动发表 API（AppID/AppSecret 仅认证号可用且需 IP 白名单），走后台会话存草稿，`confirm` 永远跳过发表。
-- 博客园 MetaWeblog 令牌抓取依赖当前设置页结构，改版后需更新 `parseCnblogsCredentials` 正则。
 - 系统钥匙串不可用时（无桌面会话的服务环境），凭据加密回退到机器标识派生，防护强度较低，会给出提示。

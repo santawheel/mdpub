@@ -10,7 +10,7 @@ const harness = vi.hoisted(() => ({
   },
   confirmResult: {
     ok: true,
-    results: { cnblogs: { status: 'published', message: 'ok' } },
+    results: { juejin: { status: 'published', message: 'ok' } },
     summary: { published: 1, manualRequired: 0, failed: 0, skipped: 0, dryrun: 0 },
     allSucceeded: true,
   },
@@ -43,17 +43,17 @@ describe('publishAll 编排', () => {
   });
 
   it('先 runPipeline 再 confirmRun，且 confirm 用 dryRun=false', async () => {
-    const result = await publishAll(article, ['cnblogs'], { force: true });
+    const result = await publishAll(article, ['juejin'], { force: true });
 
     expect(harness.calls).toEqual(['run', 'confirm']);
     const { runPipeline } = await import('../../src/core/pipeline.js');
     const { confirmRun } = await import('../../src/core/confirm.js');
     expect(runPipeline).toHaveBeenCalledWith(article, {
-      platforms: ['cnblogs'],
+      platforms: ['juejin'],
       dryRun: false,
       force: true,
     });
-    expect(confirmRun).toHaveBeenCalledWith('publish-r1', ['cnblogs'], false);
+    expect(confirmRun).toHaveBeenCalledWith('publish-r1', ['juejin'], false);
     expect(result).toEqual({
       runId: 'publish-r1',
       results: harness.confirmResult.results,
@@ -64,7 +64,7 @@ describe('publishAll 编排', () => {
 
   it('runPipeline 失败时不调用 confirmRun', async () => {
     harness.failRun = true;
-    await expect(publishAll(article, ['cnblogs'], {})).rejects.toThrow('草稿生成失败');
+    await expect(publishAll(article, ['juejin'], {})).rejects.toThrow('草稿生成失败');
     expect(harness.calls).toEqual(['run']);
   });
 });

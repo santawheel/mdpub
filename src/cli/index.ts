@@ -129,7 +129,6 @@ program
       throw new Error(`未知平台：${platform}`);
     }
     const hints: Record<PlatformId, string[]> = {
-      cnblogs: ['blogName（博客名）', 'username（MetaWeblog 登录名）', 'token（访问令牌）'],
       // 浏览器平台统一读 storageState；旧版 cookie/path/appId 提示已废弃
       juejin: ['storageState（浏览器会话 JSON）'],
       csdn: ['storageState（浏览器会话 JSON）'],
@@ -255,7 +254,7 @@ program
     console.log(chalk.bold(`\n确认单 · ${runId}`));
     console.log(`源文件：${vm.articlePath}\n`);
     for (const p of vm.platforms) {
-      const auto = p.id === 'cnblogs';
+      const auto = !!getAdapter(p.id)?.publish;
       console.log(chalk.bold(`  ${p.id.padEnd(10)} ${p.title}`));
       console.log(chalk.gray(`    摘要：${p.summary.slice(0, 80) || '(空)'}`));
       console.log(chalk.gray(`    正文：${p.body.length} 字符 · ${auto ? '可真实发表' : '仅存草稿，需人工发表'}`));

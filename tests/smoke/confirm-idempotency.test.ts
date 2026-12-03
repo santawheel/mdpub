@@ -30,17 +30,17 @@ vi.mock('../../src/core/paths.js', () => ({
 
 vi.mock('../../src/adapters/index.js', () => ({
   getAdapter: () => ({
-    id: 'cnblogs',
-    name: '博客园',
+    id: 'juejin',
+    name: '掘金',
     implemented: true,
     capabilities: { markdown: true },
     validate: () => ({ errors: [], warnings: [] }),
-    createDraft: async () => ({ id: 'draft-1', platform: 'cnblogs', dryRun: false }),
+    createDraft: async () => ({ id: 'draft-1', platform: 'juejin', dryRun: false }),
     publish: async (ref: unknown) => {
       harness.publishCalls++;
       harness.publishRefs.push(ref);
       if (harness.mode === 'throw') throw new Error('平台拒绝发表');
-      return { id: 'post-1', platform: 'cnblogs', dryRun: false, status: 'published' as const };
+      return { id: 'post-1', platform: 'juejin', dryRun: false, status: 'published' as const };
     },
     verify: async () => ({ ok: true, message: '已发表', url: 'https://example.com/post/1' }),
   }),
@@ -53,11 +53,11 @@ import { withArticleLock } from '../../src/core/lock.js';
 import { createRun, getTask, updateTask } from '../../src/store/db.js';
 
 function seedRun(id: string, dryRun: boolean): void {
-  createRun(id, articlePath, 'hash', ['cnblogs'], dryRun);
-  updateTask(id, 'cnblogs', { status: 'rendering' });
-  updateTask(id, 'cnblogs', { status: 'drafted' });
-  updateTask(id, 'cnblogs', { status: 'awaiting_confirm' });
-  updateTask(id, 'cnblogs', { draftId: 'draft-1' });
+  createRun(id, articlePath, 'hash', ['juejin'], dryRun);
+  updateTask(id, 'juejin', { status: 'rendering' });
+  updateTask(id, 'juejin', { status: 'drafted' });
+  updateTask(id, 'juejin', { status: 'awaiting_confirm' });
+  updateTask(id, 'juejin', { draftId: 'draft-1' });
 }
 
 describe('confirmRun 幂等与结果诚实', () => {
@@ -75,7 +75,7 @@ describe('confirmRun 幂等与结果诚实', () => {
 
   it('拒绝演练 run 的真实确认', async () => {
     seedRun('confirm-dry', true);
-    const result = await confirmRun('confirm-dry', ['cnblogs'], false);
+    const result = await confirmRun('confirm-dry', ['juejin'], false);
     expect(result.ok).toBe(false);
     expect(result.error).toContain('演练');
     expect(harness.publishCalls).toBe(0);
@@ -83,32 +83,32 @@ describe('confirmRun 幂等与结果诚实', () => {
 
   it('重复确认只调用一次 adapter.publish', async () => {
     seedRun('confirm-once', false);
-    const first = await confirmRun('confirm-once', ['cnblogs'], false);
-    const second = await confirmRun('confirm-once', ['cnblogs'], false);
+    const first = await confirmRun('confirm-once', ['juejin'], false);
+    const second = await confirmRun('confirm-once', ['juejin'], false);
 
-    expect(first.results.cnblogs?.status).toBe('published');
-    expect(second.results.cnblogs?.status).toBe('published');
+    expect(first.results.juejin?.status).toBe('published');
+    expect(second.results.juejin?.status).toBe('published');
     expect(harness.publishCalls).toBe(1);
     expect(second.summary.published).toBe(1);
   });
 
   it('把持久化草稿 URL 传给 adapter.publish 与 verify', async () => {
     seedRun('confirm-url', false);
-    updateTask('confirm-url', 'cnblogs', { draftUrl: 'https://example.com/drafts/42' });
-    await confirmRun('confirm-url', ['cnblogs'], false);
+    updateTask('confirm-url', 'juejin', { draftUrl: 'https://example.com/drafts/42' });
+    await confirmRun('confirm-url', ['juejin'], false);
 
     expect(harness.publishRefs[0]).toMatchObject({
-      id: 'draft-1', platform: 'cnblogs', url: 'https://example.com/drafts/42',
+      id: 'draft-1', platform: 'juejin', url: 'https://example.com/drafts/42',
     });
   });
 
   it('全部失败时 allSucceeded 为 false', async () => {
     harness.mode = 'throw';
     seedRun('confirm-fail', false);
-    const result = await confirmRun('confirm-fail', ['cnblogs'], false);
+    const result = await confirmRun('confirm-fail', ['juejin'], false);
     expect(result.summary.failed).toBe(1);
     expect(result.allSucceeded).toBe(false);
-    expect(getTask('confirm-fail', 'cnblogs')?.status).toBe('failed');
+    expect(getTask('confirm-fail', 'juejin')?.status).toBe('failed');
   });
 
   it('长任务期间心跳刷新锁时间戳', async () => {

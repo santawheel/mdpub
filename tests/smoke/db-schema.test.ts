@@ -46,7 +46,7 @@ describe('数据模型与 CAS 迁移', () => {
     old.prepare('INSERT INTO runs (id, article_path, article_hash, created_at, updated_at, status) VALUES (?, ?, ?, ?, ?, ?)')
       .run('legacy-run', '/tmp/legacy.md', 'lh', '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z', 'planned');
     old.prepare('INSERT INTO tasks (run_id, platform, status, created_at, updated_at) VALUES (?, ?, ?, ?, ?)')
-      .run('legacy-run', 'cnblogs', 'planned', '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z');
+      .run('legacy-run', 'juejin', 'planned', '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z');
     old.close();
 
     store = await import('../../src/store/db.js');
@@ -74,11 +74,11 @@ describe('数据模型与 CAS 迁移', () => {
   });
 
   it('transitionTask 只在状态匹配时更新，且不回滚终态', () => {
-    store.createRun('schema-r1', '/tmp/a.md', 'hash', ['cnblogs'], true);
-    expect(store.transitionTask('schema-r1', 'cnblogs', 'planned', 'rendering')).toBe(true);
-    expect(store.transitionTask('schema-r1', 'cnblogs', 'planned', 'drafted')).toBe(false);
-    expect(store.transitionTask('schema-r1', 'cnblogs', 'rendering', 'rendering')).toBe(false);
-    expect(store.getTask('schema-r1', 'cnblogs')?.status).toBe('rendering');
+    store.createRun('schema-r1', '/tmp/a.md', 'hash', ['juejin'], true);
+    expect(store.transitionTask('schema-r1', 'juejin', 'planned', 'rendering')).toBe(true);
+    expect(store.transitionTask('schema-r1', 'juejin', 'planned', 'drafted')).toBe(false);
+    expect(store.transitionTask('schema-r1', 'juejin', 'rendering', 'rendering')).toBe(false);
+    expect(store.getTask('schema-r1', 'juejin')?.status).toBe('rendering');
     expect(store.getRun('schema-r1')?.dryRun).toBe(true);
 
     store.createRun('schema-pub', '/tmp/pub.md', 'ph', ['zhihu'], false);
@@ -93,10 +93,10 @@ describe('数据模型与 CAS 迁移', () => {
   });
 
   it('getActiveTasksByArticle 按文章路径找出未完结任务', () => {
-    store.createRun('schema-r2', '/tmp/active.md', 'h2', ['cnblogs'], false);
-    store.updateTask('schema-r2', 'cnblogs', { status: 'rendering' });
-    store.updateTask('schema-r2', 'cnblogs', { status: 'drafted' });
-    store.updateTask('schema-r2', 'cnblogs', { status: 'awaiting_confirm' });
+    store.createRun('schema-r2', '/tmp/active.md', 'h2', ['juejin'], false);
+    store.updateTask('schema-r2', 'juejin', { status: 'rendering' });
+    store.updateTask('schema-r2', 'juejin', { status: 'drafted' });
+    store.updateTask('schema-r2', 'juejin', { status: 'awaiting_confirm' });
     store.createRun('schema-r3', '/tmp/done.md', 'h3', ['zhihu'], false);
     store.updateTask('schema-r3', 'zhihu', { status: 'rendering' });
     store.updateTask('schema-r3', 'zhihu', { status: 'drafted' });

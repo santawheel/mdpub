@@ -1,7 +1,7 @@
 /** 平台标识 */
-export type PlatformId = 'cnblogs' | 'juejin' | 'csdn' | 'zhihu' | 'wechat';
+export type PlatformId = 'juejin' | 'csdn' | 'zhihu' | 'wechat';
 
-export const ALL_PLATFORMS: PlatformId[] = ['cnblogs', 'juejin', 'csdn', 'zhihu', 'wechat'];
+export const ALL_PLATFORMS: PlatformId[] = ['juejin', 'csdn', 'zhihu', 'wechat'];
 
 /** 平台能力声明——由适配器自行提供，核心不内置平台知识 */
 export interface Capabilities {

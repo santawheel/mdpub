@@ -384,8 +384,8 @@ a{color:var(--brand)}
   var $$=function(s){return Array.prototype.slice.call(document.querySelectorAll(s))};
   function icon(name){return '<svg class="icon" aria-hidden="true"><use href="#i-'+name+'"/></svg>'}
   var state={articles:[],current:null,platforms:[],runId:null,results:{},selected:[],loginJobs:{},runs:[],confirmLive:false,validated:false,confirmed:false,savedContent:'',pollTimer:null};
-  var ALL=['cnblogs','juejin','csdn','zhihu','wechat'];
-  var NAMES={cnblogs:'博客园',juejin:'稀土掘金',csdn:'CSDN',zhihu:'知乎',wechat:'公众号'};
+  var ALL=['juejin','csdn','zhihu','wechat'];
+  var NAMES={juejin:'稀土掘金',csdn:'CSDN',zhihu:'知乎',wechat:'公众号'};
   var toastTimer=null,lastFocus=null;
 
   function esc(s){return String(s==null?'':s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');}
@@ -399,7 +399,7 @@ a{color:var(--brand)}
     if(opts.body){opts.body=JSON.stringify(opts.body);headers['Content-Type']='application/json';}
     opts.headers=Object.assign(headers,opts.headers||{});var r=await fetch(path,opts);return r.json();}
 
-  function updateEditorMeta(){var v=$('#editor').value;var lines=v.split('\n').length;var chars=v.length;$('#editor-meta').textContent=lines+' 行 · '+chars+' 字符';var dirty=!!state.current&&v!==state.savedContent;$('#dirty-indicator').classList.toggle('show',dirty);$('#save-state').textContent=!state.current?'就绪':(dirty?'有未保存改动':'已保存');}
+  function updateEditorMeta(){var v=$('#editor').value;var lines=v.split('\\n').length;var chars=v.length;$('#editor-meta').textContent=lines+' 行 · '+chars+' 字符';var dirty=!!state.current&&v!==state.savedContent;$('#dirty-indicator').classList.toggle('show',dirty);$('#save-state').textContent=!state.current?'就绪':(dirty?'有未保存改动':'已保存');}
   function renderStepper(){var done=[!!state.current,state.validated,!!state.runId,state.confirmed];var active=-1;for(var i=0;i<done.length;i++){if(!done[i]){active=i;break;}}[1,2,3,4].forEach(function(n,idx){var el=$('#step-'+n);el.classList.toggle('done',done[idx]);el.classList.toggle('active',idx===active);});}
   function openSide(){$('#layout').classList.add('side-open');$('#btn-menu').setAttribute('aria-expanded','true');}
   function closeSide(){$('#layout').classList.remove('side-open');$('#btn-menu').setAttribute('aria-expanded','false');}
@@ -421,17 +421,15 @@ a{color:var(--brand)}
     $('#platform-grid').innerHTML=implemented.map(function(p){var st=state.results[p.id];var cls=!st?'off':((st.status==='failed'||st.status==='manual-required')?'warn':(st.status==='skipped'?'off':'ok'));var label=!st?'待处理':esc(st.status);
       var auth=p.authStatus||'unknown';var authLabel=auth==='valid'?'已验证':(auth==='invalid'?'已失效':'未知');
       var authCls=auth==='valid'?'ok':(auth==='invalid'?'warn':'off');
-      return '<div class="pcard"><div class="name">'+icon(p.id==='cnblogs'?'shield':'link')+NAMES[p.id]+'</div><span class="st '+cls+'"><span class="dot"></span>'+label+'</span><div class="cap">凭据 <span class="'+authCls+'">'+authLabel+'</span> · v'+esc(p.version||'?')+'</div></div>';}).join('');}
+      return '<div class="pcard"><div class="name">'+icon('link')+NAMES[p.id]+'</div><span class="st '+cls+'"><span class="dot"></span>'+label+'</span><div class="cap">凭据 <span class="'+authCls+'">'+authLabel+'</span> · v'+esc(p.version||'?')+'</div></div>';}).join('');}
 
   var CRED_FIELDS={
-    cnblogs:[['blogName','博客名'],['username','MetaWeblog 登录名'],['token','访问令牌']],
     juejin:[['storageState','会话凭据 JSON（storageState）']],
     csdn:[['storageState','会话凭据 JSON（storageState）']],
     zhihu:[['storageState','会话凭据 JSON（storageState）']],
     wechat:[['storageState','会话凭据 JSON（storageState）']]
   };
   var CRED_HINTS={
-    cnblogs:'在博客园后台「设置 → MetaWeblog 访问令牌」生成 token；登录名填博客园账号。三项必填。',
     wechat:'公众号凭据仅用于本地草稿流程，发表仍需在本机手动确认。'
   };
 
@@ -451,7 +449,7 @@ a{color:var(--brand)}
     var manual=document.createElement('div');manual.style.cssText='margin-top:8px;font-size:10.5px;color:var(--text-3)';
     manual.innerHTML='连接失败？<button class="link-btn" id="manual-link">手动填凭据 ›</button>';
     $('#cred-list').appendChild(manual);
-    $('#manual-link').onclick=function(){openCredForm(impl.length?impl[0].id:'cnblogs')};}
+    $('#manual-link').onclick=function(){openCredForm(impl.length?impl[0].id:'juejin')};}
 
   function startLogin(platform){var form=$('#cred-form');form.classList.remove('open');
     toast('正在打开浏览器，请在弹出窗口中登录');
@@ -478,7 +476,7 @@ a{color:var(--brand)}
     html+='<div class="hint">'+esc(hint)+'</div>';
     for(var i=0;i<fields.length;i++){var key=fields[i][0];var label=fields[i][1];
       html+='<div><label>'+esc(label)+'</label>';
-      if(key==='storageState')html+='<textarea data-key="storageState" rows="4" placeholder=\'{"cookies":[],"origins":[]}\'></textarea>';
+      if(key==='storageState')html+='<textarea data-key="storageState" rows="4" placeholder=\\'{"cookies":[],"origins":[]}\\'></textarea>';
       else html+='<input data-key="'+key+'" type="'+(key==='token'?'password':'text')+'" placeholder="'+esc(label)+'" autocomplete="off">';
       html+='</div>';}
     html+='<div class="actions"><button class="btn primary" id="cred-save"><span class="btn-label">保存</span></button><button class="btn" id="cred-cancel"><span class="btn-label">取消</span></button></div>';
@@ -634,7 +632,7 @@ a{color:var(--brand)}
 
   async function confirm(){if(!state.runId){toast('请先生成草稿或从历史恢复运行','warn');return;}
     state.confirmLive=!!($('#chk-live')&&$('#chk-live').checked);
-    $('#confirm-mode').textContent=state.confirmLive?'真实模式：仅博客园真实发表':'演练模式：不改动任何状态';
+    $('#confirm-mode').textContent=state.confirmLive?'真实模式：将调用平台接口发表':'演练模式：不改动任何状态';
     if(await showConfirmSheet())openModal();}
 
   $('#btn-new').onclick=function(){var name='new-'+Date.now()+'.md';var content='---\\ntitle: 新文章\\ntags: []\\n---\\n\\n开始写作…\\n';

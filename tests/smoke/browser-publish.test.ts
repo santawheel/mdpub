@@ -51,7 +51,7 @@ vi.mock('playwright-core', () => ({
         goto: async (_url: string) => { currentUrl = harness.gotoUrl; },
         url: () => currentUrl,
         locator: (selector: string) => makeLocator(selector),
-        keyboard: { press: async () => {} },
+        keyboard: { press: async () => {}, insertText: async () => {} },
         evaluate: async () => {},
         on: () => {},
         isClosed: () => false,

@@ -1,12 +1,10 @@
 import type { Adapter, PlatformId } from '../core/types.js';
-import { CnblogsAdapter } from './cnblogs.js';
 import { JuejinAdapter } from './juejin.js';
 import { CsdnAdapter } from './csdn.js';
 import { ZhihuAdapter } from './zhihu.js';
 import { WechatAdapter } from './wechat.js';
 
 const registry: Partial<Record<PlatformId, Adapter>> = {
-  cnblogs: new CnblogsAdapter(),
   juejin: new JuejinAdapter(),
   csdn: new CsdnAdapter(),
   zhihu: new ZhihuAdapter(),

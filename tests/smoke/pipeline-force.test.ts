@@ -31,10 +31,10 @@ import { createRun, getRun, getTasks, updateTask } from '../../src/store/db.js';
 let seedCount = 0;
 function seedActiveRun(): string {
   const id = `force-existing-${++seedCount}`;
-  createRun(id, articlePath, 'existing-hash', ['cnblogs'], true);
-  updateTask(id, 'cnblogs', { status: 'rendering' });
-  updateTask(id, 'cnblogs', { status: 'drafted' });
-  updateTask(id, 'cnblogs', { status: 'awaiting_confirm' });
+  createRun(id, articlePath, 'existing-hash', ['juejin'], true);
+  updateTask(id, 'juejin', { status: 'rendering' });
+  updateTask(id, 'juejin', { status: 'drafted' });
+  updateTask(id, 'juejin', { status: 'awaiting_confirm' });
   return id;
 }
 
@@ -46,13 +46,13 @@ function separateArticle(name: string): string {
 
 function seedRunToStatus(target: 'published' | 'verifying', file = articlePath): string {
   const id = `force-${target}-${++seedCount}`;
-  createRun(id, file, 'existing-hash', ['cnblogs'], false);
-  updateTask(id, 'cnblogs', { status: 'rendering' });
-  updateTask(id, 'cnblogs', { status: 'drafted' });
-  updateTask(id, 'cnblogs', { status: 'awaiting_confirm' });
-  updateTask(id, 'cnblogs', { status: 'publishing' });
-  updateTask(id, 'cnblogs', { status: 'verifying' });
-  if (target === 'published') updateTask(id, 'cnblogs', { status: 'published' });
+  createRun(id, file, 'existing-hash', ['juejin'], false);
+  updateTask(id, 'juejin', { status: 'rendering' });
+  updateTask(id, 'juejin', { status: 'drafted' });
+  updateTask(id, 'juejin', { status: 'awaiting_confirm' });
+  updateTask(id, 'juejin', { status: 'publishing' });
+  updateTask(id, 'juejin', { status: 'verifying' });
+  if (target === 'published') updateTask(id, 'juejin', { status: 'published' });
   return id;
 }
 
@@ -66,32 +66,32 @@ describe('runPipeline 跨 run 锁定与 force', () => {
   it('非 force 时跳过同一文章已锁定的平台', async () => {
     seedActiveRun();
     const { article } = parseArticle(articlePath);
-    const result = await runPipeline(article, { dryRun: true, force: false, platforms: ['cnblogs'] });
+    const result = await runPipeline(article, { dryRun: true, force: false, platforms: ['juejin'] });
 
-    expect(result.results.cnblogs?.status).toBe('skipped');
-    expect(result.results.cnblogs?.message).toContain('已锁定');
+    expect(result.results.juejin?.status).toBe('skipped');
+    expect(result.results.juejin?.message).toContain('已锁定');
     expect(getTasks(result.runId)[0].status).toBe('skipped');
   });
 
   it('force 时把旧任务标记 superseded 并继续', async () => {
     const existingId = seedActiveRun();
     const { article } = parseArticle(articlePath);
-    const result = await runPipeline(article, { dryRun: true, force: true, platforms: ['cnblogs'] });
+    const result = await runPipeline(article, { dryRun: true, force: true, platforms: ['juejin'] });
 
-    const oldTask = getTasks(existingId).find((t) => t.platform === 'cnblogs');
+    const oldTask = getTasks(existingId).find((t) => t.platform === 'juejin');
     expect(oldTask?.superseded).toBe(true);
     expect(oldTask?.status).toBe('failed');
-    expect(result.results.cnblogs?.status).toBe('awaiting_confirm');
+    expect(result.results.juejin?.status).toBe('awaiting_confirm');
   });
 
   it('force 遇到已 published 的平台时跳过，且不覆盖旧回执', async () => {
     const file = separateArticle('published-force');
     const existingId = seedRunToStatus('published', file);
     const { article } = parseArticle(file);
-    const result = await runPipeline(article, { dryRun: true, force: true, platforms: ['cnblogs'] });
+    const result = await runPipeline(article, { dryRun: true, force: true, platforms: ['juejin'] });
 
-    expect(result.results.cnblogs?.status).toBe('skipped');
-    expect(result.results.cnblogs?.message).toContain('已发表');
+    expect(result.results.juejin?.status).toBe('skipped');
+    expect(result.results.juejin?.message).toContain('已发表');
     expect(getTasks(existingId)[0].status).toBe('published');
     expect(getTasks(existingId)[0].superseded).toBe(false);
   });
@@ -99,27 +99,27 @@ describe('runPipeline 跨 run 锁定与 force', () => {
   it('verifying 任务会被非 force 重跑锁定', async () => {
     seedRunToStatus('verifying');
     const { article } = parseArticle(articlePath);
-    const result = await runPipeline(article, { dryRun: true, force: false, platforms: ['cnblogs'] });
+    const result = await runPipeline(article, { dryRun: true, force: false, platforms: ['juejin'] });
 
-    expect(result.results.cnblogs?.status).toBe('skipped');
-    expect(result.results.cnblogs?.message).toContain('已锁定');
+    expect(result.results.juejin?.status).toBe('skipped');
+    expect(result.results.juejin?.message).toContain('已锁定');
   });
 
   it('force 遇到 verifying 任务时跳过，避免重复发表', async () => {
     const file = separateArticle('verifying-force');
     const existingId = seedRunToStatus('verifying', file);
     const { article } = parseArticle(file);
-    const result = await runPipeline(article, { dryRun: true, force: true, platforms: ['cnblogs'] });
+    const result = await runPipeline(article, { dryRun: true, force: true, platforms: ['juejin'] });
 
-    expect(result.results.cnblogs?.status).toBe('skipped');
-    expect(result.results.cnblogs?.message).toContain('已发表');
+    expect(result.results.juejin?.status).toBe('skipped');
+    expect(result.results.juejin?.message).toContain('已发表');
     expect(getTasks(existingId)[0].status).toBe('verifying');
     expect(getTasks(existingId)[0].superseded).toBe(false);
   });
 
   it('dryRun 写入 run 记录', async () => {
     const { article } = parseArticle(articlePath);
-    const result = await runPipeline(article, { dryRun: true, force: true, platforms: ['cnblogs'] });
+    const result = await runPipeline(article, { dryRun: true, force: true, platforms: ['juejin'] });
     expect(getRun(result.runId)?.dryRun).toBe(true);
   });
 });

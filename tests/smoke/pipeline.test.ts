@@ -38,7 +38,7 @@ describe('mdpub 主干冒烟', () => {
 
   it('解析 frontmatter 并推断摘要', () => {
     const { article, warnings } = parseArticle(demoPath);
-    expect(article.title).toBe('用 Markdown 打通五个发布平台');
+    expect(article.title).toBe('用 Markdown 打通四个发布平台');
     expect(article.tags).toEqual(['Python', '自动化', 'Markdown']);
     expect(article.summary.length).toBeGreaterThan(0);
     expect(warnings.some((w) => w.includes('摘要未填写'))).toBe(true);
@@ -51,11 +51,11 @@ describe('mdpub 主干冒烟', () => {
     expect(templateFingerprint(article)).toMatch(/^[a-f0-9]{64}$/);
   });
 
-  it('博客园适配器实现完整接口', () => {
-    const adapter = getAdapter('cnblogs');
+  it('浏览器适配器实现完整接口', () => {
+    const adapter = getAdapter('juejin');
     expect(adapter).not.toBeNull();
-    expect(implementedPlatforms()).toContain('cnblogs');
-    expect(adapter!.capabilities.markdown).toBe(false);
+    expect(implementedPlatforms()).toContain('juejin');
+    expect(adapter!.capabilities.markdown).toBe(true);
     expect(typeof adapter!.validate).toBe('function');
     expect(typeof adapter!.createDraft).toBe('function');
   });
@@ -65,11 +65,11 @@ describe('mdpub 主干冒烟', () => {
     const result = await runPipeline(article, {
       dryRun: true,
       force: true,
-      platforms: ['cnblogs'],
+      platforms: ['juejin'],
     });
 
     expect(result.runId).toMatch(/^run_\d{6}_\d{6}_[a-f0-9]{8}$/);
-    expect(result.results.cnblogs?.status).toBe('awaiting_confirm');
+    expect(result.results.juejin?.status).toBe('awaiting_confirm');
 
     const run = getRun(result.runId);
     expect(run?.status).toBe('awaiting_confirm');
@@ -77,10 +77,11 @@ describe('mdpub 主干冒烟', () => {
 
     const tasks = getTasks(result.runId);
     expect(tasks).toHaveLength(1);
-    expect(tasks[0].platform).toBe('cnblogs');
-    expect(tasks[0].draftId).toContain('dryrun-cnblogs');
+    expect(tasks[0].platform).toBe('juejin');
+    expect(tasks[0].draftId).toContain('dryrun-juejin');
 
-    expect(result.manifest.payloads.cnblogs?.body).toContain('<h2>');
-    expect(result.manifest.adapterVersions.cnblogs).toBe('1.0.0');
+    // 掘金是原生 Markdown 平台，载荷正文保留 Markdown 原文
+    expect(result.manifest.payloads.juejin?.body).toContain('## ');
+    expect(result.manifest.adapterVersions.juejin).toBe('1.0.0');
   });
 });

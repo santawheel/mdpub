@@ -70,12 +70,12 @@ describe('状态诚实性回归', () => {
 
   it('真实发表仍标 published 并回写回执', async () => {
     mocks.getAdapter.mockReturnValue({
-      publish: vi.fn().mockResolvedValue({ id: 'd1', platform: 'cnblogs', status: 'published' }),
+      publish: vi.fn().mockResolvedValue({ id: 'd1', platform: 'juejin', status: 'published' }),
       verify: vi.fn().mockResolvedValue({ ok: true, status: 'published', message: '回读成功' }),
     });
 
-    const r = await confirmRun('r1', ['cnblogs'], false);
-    expect(r.results.cnblogs?.status).toBe('published');
+    const r = await confirmRun('r1', ['juejin'], false);
+    expect(r.results.juejin?.status).toBe('published');
     expect(mocks.writeBackPublished).toHaveBeenCalled();
     expect(mocks.updateRunStatus).toHaveBeenCalledWith('r1', 'published');
   });
